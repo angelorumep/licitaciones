@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Licitaciones</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg fill='%23a3108f'%3E%3Cpath d='M1 11h3v4H1zM6 6h4v9H6zM12 2h3v13h-3z'/%3E%3C/g%3E%3C/svg%3E">
+<style>
+:root {
+  color-scheme: light dark;
+  --fondo: light-dark(#e6ebf0, #0d1b2b);
+  --papel: light-dark(#ffffff, #14263a);
+  --tinta: light-dark(#0b2238, #e9f0f6);
+  --suave: light-dark(#4d6073, #a3b5c6);
+  --raya: light-dark(#c9d3dd, #2b4056);
+  --alta: light-dark(#a3108f, #f08be0);
+  --media: light-dark(#00707f, #4fcbdc);
+  --baja: light-dark(#76879a, #8195a8);
+  --urge: light-dark(#b81d13, #ff9086);
+  --dato: "DIN Alternate", Bahnschrift, "Roboto Condensed", "Arial Narrow", sans-serif;
+  --texto: "Avenir Next", "Segoe UI", Roboto, system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--fondo); color: var(--tinta); font: 16px/1.5 var(--texto); }
+button, input, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 3px solid var(--media); outline-offset: 2px; }
+.ancho { max-width: 1180px; margin-inline: auto; padding-inline: clamp(16px, 3vw, 32px); }
+
+.cabecera { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 24px; padding-block: 28px 20px; }
+.cabecera h1 { margin: 0; font: 700 34px/1.05 var(--dato); }
+.cabecera p { margin: 6px 0 0; color: var(--suave); }
+.cabecera .acciones { margin-left: auto; display: flex; gap: 8px; }
+
+.boton { white-space: nowrap; min-height: 40px; padding: 7px 16px; border: 1px solid var(--tinta); border-radius: 4px; background: none; cursor: pointer; }
+.boton:hover { background: light-dark(#d6dee6, #20364d); }
+.boton.lleno { background: var(--tinta); color: var(--papel); }
+.boton.lleno:hover { background: light-dark(#1d4163, #ffffff); }
+.boton:disabled { opacity: .55; cursor: default; }
+
+.aviso { background: var(--papel); border-left: 5px solid var(--media); padding: 12px 16px; margin-bottom: 16px; }
+.aviso.mal { border-color: var(--urge); }
+.aviso progress { display: block; width: 100%; height: 8px; margin-top: 8px; accent-color: var(--media); }
+
+/* Medidor de plazos: cada segmento es una licitación que cierra ese día */
+.medidor { background: var(--papel); padding: 16px 16px 10px; overflow-x: auto; }
+.medidor .dias { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(20px, 1fr); gap: 3px; min-width: 860px; }
+.medidor button { display: flex; flex-direction: column; justify-content: end; gap: 2px; height: calc(var(--alto, 3) * 8px + 34px); padding: 0 0 2px; border: 0; background: none; cursor: pointer; }
+.medidor button:disabled { cursor: default; }
+.medidor .seg { height: 6px; background: var(--media); }
+.medidor .seg.alta { background: var(--alta); }
+.medidor .base { height: 2px; margin-top: 2px; background: var(--raya); }
+.medidor .num { font: 14px/1.3 var(--dato); text-align: center; color: var(--suave); }
+.medidor .finde .num { opacity: .5; }
+.medidor .hoy .base { background: var(--tinta); height: 4px; }
+.medidor .hoy .num { color: var(--tinta); font-weight: 700; }
+.medidor button[aria-pressed=true] { background: light-dark(#dde5ec, #22384f); }
+.medidor .meses { display: grid; gap: 3px; min-width: 860px; font: 14px/1.4 var(--dato); color: var(--suave); }
+.leyenda { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 10px 0 0; font-size: 14px; color: var(--suave); }
+.leyenda i { display: inline-block; width: 18px; height: 6px; margin-right: 7px; vertical-align: middle; background: var(--media); }
+.leyenda i.alta { background: var(--alta); }
+
+.barra { display: flex; flex-wrap: wrap; gap: 0 22px; margin-top: 26px; border-bottom: 1px solid var(--raya); }
+.barra button { padding: 8px 0 10px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--suave); cursor: pointer; }
+.barra button[aria-pressed=true] { color: var(--tinta); border-color: var(--tinta); font-weight: 600; }
+.barra span { font: 16px var(--dato); margin-left: 3px; }
+
+.filtros { display: flex; flex-wrap: wrap; gap: 10px; margin-block: 16px 12px; }
+.filtros input, .filtros select { min-height: 40px; padding: 6px 12px; background: var(--papel); border: 1px solid var(--raya); border-radius: 4px; }
+.filtros input[type=search] { flex: 1 1 260px; }
+.provincias { display: flex; flex-wrap: wrap; gap: 6px; }
+.provincias button { min-height: 32px; padding: 3px 11px; border: 1px solid var(--raya); border-radius: 16px; background: none; font-size: 15px; cursor: pointer; }
+.provincias button[aria-pressed=true] { background: var(--tinta); border-color: var(--tinta); color: var(--papel); }
+.provincias button.vacia { color: var(--suave); border-style: dashed; }
+
+.recuento { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-block: 18px 8px; color: var(--suave); }
+.recuento button { padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.recuento .csv { margin-left: auto; }
+
+.lista { list-style: none; margin: 0; padding: 0; background: var(--papel); }
+.fila { display: grid; grid-template-columns: 104px minmax(0, 1fr) 158px; gap: 4px 22px; padding: 18px 20px 16px 0; border-bottom: 1px solid var(--raya); border-left: 5px solid var(--baja); content-visibility: auto; contain-intrinsic-size: auto 150px; }
+.fila.alta { border-left-color: var(--alta); }
+.fila.media { border-left-color: var(--media); }
+.plazo { text-align: center; font: 15px/1.25 var(--dato); color: var(--suave); }
+.plazo b { display: block; font-size: 40px; line-height: 1; color: var(--tinta); }
+.plazo b.letra { font-size: 16px; line-height: 1.2; padding-top: 5px; }
+.plazo.urge, .plazo.urge b { color: var(--urge); }
+.fila h2 { margin: 0; font-size: 17px; line-height: 1.4; font-weight: 600; max-width: 74ch; text-wrap: pretty; overflow-wrap: anywhere; }
+.fila h2 a { color: inherit; text-decoration-color: var(--raya); text-underline-offset: 3px; }
+.fila h2 a:hover { text-decoration-color: currentColor; }
+.fila .quien { margin: 3px 0 0; color: var(--suave); font-size: 15px; }
+.porque { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 9px 0 0; padding: 0; list-style: none; font-size: 14px; }
+.porque li { padding: 1px 8px; border: 1px solid var(--raya); border-radius: 3px; }
+.porque .palabra { background: light-dark(#edf2f6, #1e3349); }
+.porque .nueva { background: var(--tinta); border-color: var(--tinta); color: var(--papel); }
+.cambio { margin: 8px 0 0; color: var(--urge); font-size: 15px; }
+.lado { text-align: right; font-size: 15px; color: var(--suave); }
+.lado b { display: block; font: 700 21px/1.3 var(--dato); color: var(--tinta); }
+.pie { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: baseline; margin-top: 8px; font-size: 15px; }
+.pie button, .pie summary, .pie a { color: var(--suave); }
+.pie button { padding: 4px 0; border: 0; background: none; cursor: pointer; text-decoration: underline; text-decoration-color: var(--raya); text-underline-offset: 3px; }
+.pie button:hover, .pie a:hover { color: var(--tinta); }
+.pie button[aria-pressed=true] { color: var(--tinta); font-weight: 600; }
+.detalle { grid-column: 2 / -1; padding-top: 10px; font-size: 15px; }
+.detalle dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0 0 12px; }
+.detalle dt { color: var(--suave); }
+.detalle dd { margin: 0; overflow-wrap: anywhere; }
+.detalle ol { margin: 0; padding-left: 20px; }
+.detalle textarea { display: block; width: 100%; max-width: 640px; min-height: 64px; margin-top: 4px; padding: 8px 10px; background: var(--fondo); border: 1px solid var(--raya); border-radius: 4px; field-sizing: content; }
+.vacio { padding: 40px 24px; background: var(--papel); }
+.vacio p { margin: 0 0 14px; max-width: 60ch; }
+.mas { display: block; margin: 20px auto 60px; }
+
+dialog { width: min(820px, calc(100vw - 24px)); max-height: calc(100dvh - 40px); padding: 0; border: 0; border-radius: 6px; background: var(--papel); color: var(--tinta); }
+dialog::backdrop { background: rgb(5 18 32 / .6); }
+dialog form { padding: 24px clamp(16px, 4vw, 32px) 0; }
+dialog h2 { margin: 0 0 4px; font: 700 26px/1.2 var(--dato); }
+dialog h3 { margin: 26px 0 4px; font-size: 17px; }
+dialog p { margin: 0 0 10px; color: var(--suave); font-size: 15px; max-width: 68ch; }
+.casillas { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 12px; }
+.casillas label { display: flex; gap: 8px; align-items: center; min-height: 30px; }
+.casillas input { width: 18px; height: 18px; accent-color: var(--tinta); }
+.cajas { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.cajas label { font-weight: 600; font-size: 15px; }
+.cajas small { display: block; font-weight: 400; color: var(--suave); }
+.cajas textarea { display: block; width: 100%; height: 132px; margin-top: 6px; padding: 8px 10px; background: var(--fondo); border: 1px solid var(--raya); border-radius: 4px; font-weight: 400; resize: vertical; }
+.materias { display: grid; gap: 4px; }
+.materias label { display: flex; align-items: center; gap: 12px; min-height: 38px; border-bottom: 1px solid var(--raya); }
+.materias label span { flex: 1; }
+.materias label span small { color: var(--suave); margin-left: 6px; }
+.materias select { min-height: 32px; padding: 3px 8px; background: var(--fondo); border: 1px solid var(--raya); border-radius: 4px; }
+dialog .botones { position: sticky; bottom: 0; display: flex; justify-content: end; align-items: center; gap: 8px; margin-inline: calc(-1 * clamp(16px, 4vw, 32px)); margin-top: 24px; padding: 14px clamp(16px, 4vw, 32px); background: var(--papel); border-top: 1px solid var(--raya); }
+dialog .botones output { margin-right: auto; color: var(--urge); font-size: 15px; }
+[data-web] dialog .botones output, [data-web] dialog .botones a { color: inherit; }
+[hidden] { display: none !important; }
+
+@media (max-width: 720px) {
+  .cabecera .acciones { margin-left: 0; }
+  .fila { grid-template-columns: 74px minmax(0, 1fr); gap: 4px 12px; padding-right: 14px; }
+  .plazo b { font-size: 32px; }
+  .lado { grid-column: 2; text-align: left; margin-top: 6px; }
+  .lado b { display: inline; margin-right: 8px; }
+  .detalle dl { grid-template-columns: 1fr; gap: 0; }
+  .detalle dd { margin-bottom: 8px; }
+}
+</style>
+</head>
+<body>
+<header class="ancho cabecera">
+  <div>
+    <h1>Licitaciones</h1>
+    <p id="resumen">Cargando</p>
+  </div>
+  <div class="acciones">
+    <button class="boton" id="abrir-filtros">Qué buscar</button>
+    <button class="boton lleno" id="buscar">Buscar novedades</button>
+  </div>
+</header>
+
+<main class="ancho">
+  <div id="aviso" class="aviso" role="status" hidden></div>
+  <div id="retraso" class="aviso mal" hidden></div>
+  <section class="medidor" aria-label="Cierres de las próximas seis semanas">
+    <div class="dias" id="dias"></div>
+    <div class="meses" id="meses" aria-hidden="true"></div>
+    <p class="leyenda"><span><i class="alta"></i>Relevancia alta</span><span><i></i>Relevancia media</span><span>Pulsa un día para ver lo que cierra</span></p>
+  </section>
+
+  <nav class="barra" id="vistas" aria-label="Vistas"></nav>
+  <div class="filtros">
+    <input type="search" id="texto" placeholder="Buscar por título, organismo o expediente" aria-label="Buscar">
+    <select id="nivel" aria-label="Relevancia">
+      <option value="am">Relevancia alta y media</option>
+      <option value="a">Solo relevancia alta</option>
+      <option value="amb">Todas, también la baja</option>
+    </select>
+    <select id="importe" aria-label="Importe">
+      <option value="0">Cualquier importe</option>
+      <option value="15000">Desde 15.000 €</option>
+      <option value="50000">Desde 50.000 €</option>
+      <option value="100000">Desde 100.000 €</option>
+    </select>
+    <select id="orden" aria-label="Orden">
+      <option value="plazo">Primero lo que antes cierra</option>
+      <option value="nuevas">Primero lo último publicado</option>
+      <option value="importe">Primero el mayor importe</option>
+      <option value="puntos">Primero lo que más encaja</option>
+    </select>
+  </div>
+  <div class="provincias" id="provincias" role="group" aria-label="Provincias"></div>
+  <div class="recuento"><span id="recuento" role="status"></span><button id="quitar" hidden>Quitar filtros</button><button class="csv" id="csv">Descargar para Excel</button></div>
+  <ol class="lista" id="lista"></ol>
+  <div class="vacio" id="vacio" hidden></div>
+  <button class="boton mas" id="mas" hidden>Ver más</button>
+</main>
+
+<dialog id="dialogo" aria-labelledby="t-dialogo">
+  <form method="dialog" id="form">
+    <h2 id="t-dialogo">Qué buscar</h2>
+    <p>Los cambios se aplican al momento sobre todo lo que ya está descargado.</p>
+    <h3>Provincias</h3>
+    <div class="casillas" id="f-provincias"></div>
+    <h3>Palabras</h3>
+    <p>Una por línea, sin preocuparte por acentos ni plurales. Con un asterisco al final vale cualquier terminación: audiovisual* encuentra audiovisuales.</p>
+    <div class="cajas">
+      <label>Muy tuyas<small>Con una basta para relevancia alta</small><textarea id="p-fuertes" spellcheck="false"></textarea></label>
+      <label>Habituales<small>Una sola da relevancia media; dos, alta</small><textarea id="p-normales" spellcheck="false"></textarea></label>
+      <label>Genéricas<small>Solas se quedan en relevancia baja</small><textarea id="p-debiles" spellcheck="false"></textarea></label>
+      <label>Expresiones que no cuentan<small>Por ejemplo, pantalla acústica</small><textarea id="p-ignorar" spellcheck="false"></textarea></label>
+    </div>
+    <h3>Materias</h3>
+    <p>Clasificación oficial de cada contrato (código CPV).</p>
+    <div class="materias" id="f-materias"></div>
+    <div class="botones"><output id="f-error"></output><button class="boton" value="no" formnovalidate>Cancelar</button><button class="boton lleno" id="guardar" value="si">Guardar cambios</button></div>
+  </form>
+</dialog>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+// En la versión web no hay programa detrás: los datos vienen de un fichero y las marcas se guardan en el navegador.
+const RAIZ = document.documentElement.dataset, ES_WEB = "web" in RAIZ, REPO = RAIZ.web || "";
+const GRUPOS = ["fuertes", "normales", "debiles", "ignorar"];
+const DIAS = 42, TANDA = 100;
+let datos = { licitaciones: [], config: { provincias: [], palabras: {}, materias: [] }, nombres: {}, todas: [], ultima: "" };
+const ver = { vista: "abiertas", texto: "", nivel: "am", importe: 0, orden: "plazo", provincias: new Set(), dia: "", limite: TANDA };
+const abiertos = new Set();
+
+const VISTAS = [
+  ["abiertas", "Abiertas", x => x.fase === "abierta" && x.marca !== "descartada"],
+  ["previas", "Anunciadas", x => x.fase === "previa" && x.marca !== "descartada"],
+  ["guardadas", "Guardadas", x => x.marca === "guardada"],
+  ["adjudicadas", "Adjudicadas", x => x.fase === "adjudicada" && x.marca !== "descartada"],
+  ["cerradas", "Cerradas", x => ["cerrada", "resuelta", "anulada"].includes(x.fase) && x.marca !== "descartada"],
+  ["descartadas", "Descartadas", x => x.marca === "descartada"],
+];
+const FASES = { cerrada: "Plazo cerrado", resuelta: "Resuelta", anulada: "Anulada", adjudicada: "Adjudicada", previa: "Anuncio previo" };
+
+/* ---------- utilidades ---------- */
+function el(tag, props = {}, ...hijos) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === false || v == null) continue;
+    if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (k === "class") n.className = v;
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  n.append(...hijos.flat().filter(h => h != null && h !== false));
+  return n;
+}
+const plano = t => (t || "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const fecha = (t, o) => new Intl.DateTimeFormat("es-ES", o).format(new Date(t));
+const euros = n => n ? new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(n) : "";
+const plural = (n, uno, varios) => `${n.toLocaleString("es-ES")} ${n === 1 ? uno : varios}`;
+const zona = x => x.zona.map(z => datos.nombres[z] || z).join(", ");
+const segura = u => /^https?:\/\//i.test(u) ? u : null;
+function faltan(limite) {
+  const a = new Date(); a.setHours(0, 0, 0, 0);
+  return Math.round((new Date(limite.slice(0, 10) + "T00:00") - a) / 864e5);
+}
+const marcasWeb = () => { try { return JSON.parse(localStorage.getItem("licitaciones-marcas")) || {}; } catch { return {}; } };
+async function api(ruta, cuerpo) {
+  if (ES_WEB && ruta === "marca") {
+    const m = marcasWeb();
+    if (cuerpo.marca || cuerpo.nota) m[cuerpo.id] = { marca: cuerpo.marca, nota: cuerpo.nota }; else delete m[cuerpo.id];
+    try { localStorage.setItem("licitaciones-marcas", JSON.stringify(m)); } catch { throw new Error("Este navegador no deja guardar marcas"); }
+    return {};
+  }
+  const r = await fetch("/api/" + ruta, cuerpo === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json", "X-Panel": "1" }, body: JSON.stringify(cuerpo) });
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error || "No se ha podido completar");
+  return d;
+}
+
+/* ---------- filtrado ---------- */
+const enProvincia = (x, p) => x.zona.some(z => z === p || (z.length === 4 && p.startsWith(z)));
+function pasa(x, salvo = "") {
+  if (ver.vista !== "guardadas" && ver.vista !== "descartadas" && !ver.nivel.includes((x.nivel || "baja")[0])) return false;
+  if (ver.importe && !(x.importe >= ver.importe)) return false;
+  if (salvo !== "provincia" && ver.provincias.size && ![...ver.provincias].some(p => enProvincia(x, p))) return false;
+  if (salvo !== "dia" && ver.dia && x.limite.slice(0, 10) !== ver.dia) return false;
+  if (ver.texto) {
+    x._t ??= plano([x.titulo, x.organo, x.padre, x.expediente, ...x.lotes.map(l => l.nombre), ...x.ganadores.map(g => g.nombre)].join(" "));
+    if (!plano(ver.texto).split(/\s+/).every(p => x._t.includes(p))) return false;
+  }
+  return true;
+}
+const ORDEN = {
+  plazo: (a, b) => (a.limite || "9999").localeCompare(b.limite || "9999"),
+  nuevas: (a, b) => (b.publicado || b.actualizado).localeCompare(a.publicado || a.actualizado),
+  importe: (a, b) => (b.importe || 0) - (a.importe || 0),
+  puntos: (a, b) => b.puntos - a.puntos || ORDEN.plazo(a, b),
+};
+function seleccion() {
+  const de = VISTAS.find(v => v[0] === ver.vista)[2];
+  const pasado = ["adjudicadas", "cerradas"].includes(ver.vista);
+  return datos.licitaciones.filter(x => de(x) && pasa(x)).sort(ORDEN[ver.orden === "plazo" && pasado ? "nuevas" : ver.orden]);
+}
+
+/* ---------- pintado ---------- */
+function pintar() {
+  pintarResumen(); pintarMedidor(); pintarVistas(); pintarProvincias(); pintarLista();
+}
+function pintarResumen() {
+  const a = datos.licitaciones.filter(x => VISTAS[0][2](x) && x.nivel !== "baja");
+  const semana = a.filter(x => x.limite && faltan(x.limite) <= 7).length;
+  const cuando = datos.ultima ? ` Última búsqueda: ${fecha(datos.ultima + "Z", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}.` : "";
+  $("resumen").textContent = a.length
+    ? `${plural(a.length, "abierta que encaja", "abiertas que encajan")} contigo${semana ? `, ${semana} ${semana === 1 ? "cierra" : "cierran"} en los próximos 7 días` : ""}.${cuando}`
+    : cuando.trim() || "Todavía no hay nada descargado.";
+}
+function pintarMedidor() {
+  const base = datos.licitaciones.filter(x => VISTAS[0][2](x) && x.limite && x.nivel !== "baja" && pasa(x, "dia"));
+  const por = Object.groupBy ? Object.groupBy(base, x => x.limite.slice(0, 10)) : base.reduce((o, x) => ((o[x.limite.slice(0, 10)] ??= []).push(x), o), {});
+  const d = new Date(), hoy = iso(d), dias = [], meses = [];
+  for (let i = 0; i < DIAS; i++, d.setDate(d.getDate() + 1)) {
+    const k = iso(d), lista = (por[k] || []).toSorted((a, b) => (a.nivel === "alta") - (b.nivel === "alta"));
+    const nombre = fecha(d, { weekday: "long", day: "numeric", month: "long" });
+    if (!i || d.getDate() === 1) meses.push([i + 1, fecha(d, { month: "long" })]);
+    dias.push(el("button", {
+      type: "button", disabled: !lista.length, "aria-pressed": String(ver.dia === k),
+      class: (k === hoy ? "hoy " : "") + (d.getDay() % 6 === 0 ? "finde" : ""),
+      title: `${nombre}: ${plural(lista.length, "cierre", "cierres")}`, "aria-label": `${nombre}: ${plural(lista.length, "cierre", "cierres")}`,
+      onclick: () => { ver.dia = ver.dia === k ? "" : k; ver.vista = "abiertas"; ver.limite = TANDA; pintar(); },
+    }, lista.slice(-11).map(x => el("span", { class: "seg " + x.nivel })), el("span", { class: "base" }), el("span", { class: "num" }, String(d.getDate()))));
+  }
+  $("dias").replaceChildren(...dias);
+  $("dias").style.setProperty("--alto", Math.min(11, Math.max(3, ...Object.values(por).map(l => l.length))));
+  $("meses").style.gridTemplateColumns = `repeat(${DIAS}, minmax(20px, 1fr))`;
+  $("meses").replaceChildren(...meses.map(([c, t]) => { const s = el("span", {}, t); s.style.gridColumn = `${c} / span ${Math.min(5, DIAS - c + 1)}`; return s; }));
+}
+function pintarVistas() {
+  $("vistas").replaceChildren(...VISTAS.map(([id, nombre, de]) => {
+    const n = datos.licitaciones.filter(x => de(x) && (["guardadas", "descartadas"].includes(id) || x.nivel !== "baja")).length;
+    return el("button", { type: "button", "aria-pressed": String(ver.vista === id), onclick: () => { ver.vista = id; ver.dia = ""; ver.limite = TANDA; pintar(); } }, nombre, " ", el("span", {}, n.toLocaleString("es-ES")));
+  }));
+}
+function pintarProvincias() {
+  const de = VISTAS.find(v => v[0] === ver.vista)[2], base = datos.licitaciones.filter(x => de(x) && pasa(x, "provincia"));
+  $("provincias").replaceChildren(...datos.todas.filter(p => datos.config.provincias.includes(p)).map(p => {
+    const n = base.filter(x => enProvincia(x, p)).length;
+    return el("button", { type: "button", class: n ? "" : "vacia", "aria-pressed": String(ver.provincias.has(p)),
+      onclick: () => { ver.provincias.has(p) ? ver.provincias.delete(p) : ver.provincias.add(p); ver.limite = TANDA; pintar(); } }, `${datos.nombres[p]} ${n}`);
+  }));
+}
+function pintarLista() {
+  const s = seleccion();
+  $("lista").replaceChildren(...s.slice(0, ver.limite).map(fila));
+  $("recuento").textContent = plural(s.length, "licitación", "licitaciones") + (ver.dia ? ` que ${s.length === 1 ? "cierra" : "cierran"} el ${fecha(ver.dia + "T12:00", { day: "numeric", month: "long" })}` : "");
+  $("quitar").hidden = !(ver.dia || ver.texto || ver.importe || ver.provincias.size || ver.nivel !== "am");
+  $("csv").hidden = !s.length;
+  $("mas").hidden = s.length <= ver.limite;
+  $("vacio").hidden = s.length > 0;
+  if (!s.length) {
+    const sinNada = !datos.licitaciones.length;
+    $("vacio").replaceChildren(el("p", {}, sinNada
+      ? "Aún no hay licitaciones. La primera búsqueda lee los últimos 30 días y es la más larga; después solo se descarga lo nuevo."
+      : ver.vista === "guardadas" ? "Aún no has guardado ninguna. Pulsa «Guardar» en las que quieras seguir y las tendrás aquí, con tus notas."
+      : "No hay ninguna con estos filtros. Prueba a incluir la relevancia baja o a quitar alguna provincia."));
+  }
+}
+const esNueva = x => datos.ultima !== datos.primera && x.visto === datos.ultima;
+function cajaPlazo(x) {
+  if (x.fase !== "abierta") return el("div", { class: "plazo" }, el("b", { class: "letra" }, FASES[x.fase]), x.limite ? fecha(x.limite, { day: "numeric", month: "short", year: "numeric" }) : "");
+  if (!x.limite) return el("div", { class: "plazo" }, el("b", { class: "letra" }, "Sin fecha"), "mira la ficha");
+  const n = faltan(x.limite), hora = x.limite.slice(11, 16);
+  return el("div", { class: "plazo" + (n <= 3 ? " urge" : "") }, el("b", { class: n > 0 ? "" : "letra" }, n > 0 ? String(n) : "Hoy"), n > 0 ? (n === 1 ? "día" : "días") : "",
+    n > 0 ? el("br") : "", `${fecha(x.limite, { weekday: "short", day: "numeric", month: "short" })}`, hora !== "23:59" ? [el("br"), hora] : "");
+}
+function fila(x) {
+  const abierto = abiertos.has(x.id);
+  const marcar = m => async () => {
+    const antes = x.marca; x.marca = x.marca === m ? "" : m; pintar();
+    try { await api("marca", { id: x.id, marca: x.marca, nota: x.nota }); } catch (e) { x.marca = antes; pintar(); avisar(e.message, true); }
+  };
+  const url = segura(x.url);
+  return el("li", { class: "fila " + (x.nivel || "baja") },
+    cajaPlazo(x),
+    el("div", {},
+      el("h2", {}, url ? el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, x.titulo) : x.titulo),
+      el("p", { class: "quien" }, x.organo + (x.padre ? ` (${x.padre})` : "")),
+      x.cambio && x.fase === "abierta" ? el("p", { class: "cambio" }, x.cambio) : "",
+      el("ul", { class: "porque", "aria-label": "Por qué aparece" }, esNueva(x) ? el("li", { class: "nueva" }, "Nueva") : "", x.motivos.map(([t, n]) => el("li", { class: t }, n)))),
+    el("div", { class: "lado" }, el("b", {}, euros(x.importe) || "Sin importe"), zona(x), x.fuera ? el("div", {}, "Se ejecuta fuera") : ""),
+    el("div", { class: "pie" },
+      el("button", { type: "button", "aria-pressed": String(x.marca === "guardada"), onclick: marcar("guardada") }, x.marca === "guardada" ? "Guardada" : "Guardar"),
+      el("button", { type: "button", "aria-pressed": String(x.marca === "descartada"), onclick: marcar("descartada") }, x.marca === "descartada" ? "Recuperar" : "Descartar"),
+      el("button", { type: "button", "aria-expanded": String(abierto), onclick: () => { abierto ? abiertos.delete(x.id) : abiertos.add(x.id); pintarLista(); } }, abierto ? "Ocultar detalles" : x.nota ? "Detalles y tu nota" : "Detalles"),
+      x.documentos.filter(d => segura(d.url)).map(d => el("a", { href: d.url, target: "_blank", rel: "noopener noreferrer" }, d.nombre))),
+    abierto ? detalle(x) : "");
+}
+function detalle(x) {
+  const par = (t, v) => v ? [el("dt", {}, t), el("dd", {}, v)] : [];
+  let espera;
+  const nota = el("textarea", { oninput: e => {
+    x.nota = e.target.value; clearTimeout(espera);
+    espera = setTimeout(() => api("marca", { id: x.id, marca: x.marca, nota: x.nota }).catch(err => avisar(err.message, true)), 500);
+  } });
+  nota.value = x.nota || "";
+  return el("div", { class: "detalle" },
+    el("dl", {},
+      par("Expediente", x.expediente), par("Tipo", x.tipo),
+      par("Presupuesto sin IVA", euros(x.importe)), par("Valor estimado", x.valor && x.valor !== x.importe ? euros(x.valor) : ""),
+      par("Publicada", x.publicado ? fecha(x.publicado + "T12:00", { day: "numeric", month: "long", year: "numeric" }) : ""),
+      par("Códigos CPV", x.cpv.join(", ")), par("Lugar de ejecución", x.nuts.join(", ")),
+      x.ganadores.length ? par(x.ganadores.length > 1 ? "Adjudicatarios" : "Adjudicatario", x.ganadores.map(g => g.nombre + (g.importe ? ` (${euros(g.importe)})` : "")).join("; ")) : "",
+      x.lotes.length ? par("Lotes", el("ol", {}, x.lotes.map(l => el("li", {}, (l.nombre || "Sin nombre") + (l.importe ? `, ${euros(l.importe)}` : ""))))) : ""),
+    el("label", {}, "Tu nota", nota));
+}
+function avisar(texto, mal = false, avance) {
+  const a = $("aviso");
+  a.hidden = !texto; a.className = "aviso" + (mal ? " mal" : "");
+  a.replaceChildren(texto || "", avance != null ? el("progress", { max: 1, value: avance }) : "");
+}
+
+/* ---------- descarga para Excel ---------- */
+function csv() {
+  const celda = v => { let t = String(v ?? ""); if (/^[=+\-@\t]/.test(t)) t = "'" + t; return `"${t.replaceAll('"', '""')}"`; };
+  const filas = [["Relevancia", "Cierre", "Título", "Organismo", "Provincia", "Presupuesto sin IVA", "Estado", "Expediente", "Por qué", "Adjudicatario", "Nota", "Enlace"],
+    ...seleccion().map(x => [x.nivel, x.limite.replace("T", " "), x.titulo, x.organo, zona(x), x.importe ? String(x.importe).replace(".", ",") : "", x.fase, x.expediente, x.motivos.map(m => m[1]).join(", "), x.ganadores.map(g => g.nombre).join("; "), x.nota, x.url])];
+  const u = URL.createObjectURL(new Blob(["\ufeff" + filas.map(f => f.map(celda).join(";")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
+  el("a", { href: u, download: `licitaciones ${iso(new Date())}.csv` }).click();
+  setTimeout(() => URL.revokeObjectURL(u), 5000);
+}
+
+/* ---------- qué buscar ---------- */
+function abrirFiltros() {
+  const c = datos.config;
+  $("f-error").value = "";
+  $("f-provincias").replaceChildren(...datos.todas.map(p => el("label", {}, el("input", { type: "checkbox", value: p, checked: c.provincias.includes(p) }), datos.nombres[p])));
+  for (const g of GRUPOS) $("p-" + g).value = c.palabras[g].join("\n");
+  $("f-materias").replaceChildren(...c.materias.map(m => el("label", {}, el("span", {}, m.nombre, el("small", {}, m.cpv)),
+    el("select", { "data-cpv": m.cpv, "data-nombre": m.nombre }, [["alta", "Alta"], ["media", "Media"], ["baja", "Baja"], ["no", "No usar"]].map(([v, t]) => el("option", { value: v, selected: m.nivel === v }, t))))));
+  $("dialogo").showModal();
+}
+$("form").addEventListener("submit", async e => {
+  if (e.submitter?.value !== "si") return;
+  e.preventDefault();
+  const nueva = {
+    provincias: [...$("f-provincias").querySelectorAll(":checked")].map(i => i.value),
+    palabras: Object.fromEntries(GRUPOS.map(g => [g, $("p-" + g).value.split(/[\n,;]+/).map(t => t.trim()).filter(Boolean)])),
+    materias: [...$("f-materias").querySelectorAll("select")].map(s => ({ cpv: s.dataset.cpv, nombre: s.dataset.nombre, nivel: s.value })),
+  };
+  if (ES_WEB) {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(nueva, null, 2) + "\n");
+      $("f-error").replaceChildren("Copiado. Abre ", el("a", { href: `${REPO}/edit/main/config.json`, target: "_blank", rel: "noopener" }, "config.json"), ", borra todo, pega y pulsa «Commit changes». El panel cambia en unos minutos.");
+    } catch { $("f-error").textContent = "El navegador no ha dejado copiar. Prueba con Chrome o Edge."; }
+    return;
+  }
+  $("guardar").disabled = true;
+  try {
+    await api("config", nueva);
+    $("dialogo").close();
+    ver.provincias.clear();
+    await cargar();
+  } catch (err) { $("f-error").value = err.message; }
+  $("guardar").disabled = false;
+});
+
+/* ---------- arranque ---------- */
+async function cargar() {
+  if (ES_WEB) {
+    const r = await fetch("datos.json", { cache: "no-cache" });
+    if (!r.ok) throw new Error("Todavía no hay datos publicados.");
+    datos = await r.json();
+    const m = marcasWeb();
+    for (const x of datos.licitaciones) Object.assign(x, m[x.id]);
+  } else datos = await api("datos");
+  const d = new Date(), ahora = `${iso(d)}T${d.toTimeString().slice(0, 5)}`;
+  for (const x of datos.licitaciones) if (x.fase === "abierta" && x.limite && x.limite < ahora) x.fase = "cerrada";
+  const viejas = datos.fuentes.filter(f => f.hasta && d - new Date(f.hasta + "Z") > 3 * 864e5);
+  $("retraso").hidden = !viejas.length;
+  $("retraso").textContent = viejas.map(f => `${f.nombre}: sus datos abiertos no traen nada posterior al ${fecha(f.hasta + "Z", { day: "numeric", month: "long" })}.`).join(" ") + " Lo publicado después aparecerá cuando los actualicen.";
+  pintar();
+}
+let vigilando = false;
+async function vigilar() {
+  if (vigilando) return;
+  vigilando = true;
+  let nuevas = -1;
+  try {
+    for (;;) {
+      const p = await api("progreso");
+      $("buscar").disabled = p.activo;
+      if (!p.activo) {
+        if (nuevas >= 0 || p.errores.length) {
+          await cargar();
+          const fallo = p.errores.length ? ` No se ha podido completar: ${p.errores.join("; ")}. Pulsa «Buscar novedades» y seguirá por donde iba.` : "";
+          const hallado = p.nuevas ? `${plural(p.nuevas, "licitación nueva", "licitaciones nuevas")} para ti.` : fallo ? "" : "No hay nada nuevo.";
+          avisar((hallado + fallo).trim(), !!p.errores.length);
+        }
+        break;
+      }
+      avisar(`Buscando. ${p.texto}. ${plural(p.leidas, "anuncio leído", "anuncios leídos")}, ${p.nuevas} para ti.`, false, p.avance);
+      if (p.nuevas > nuevas) { nuevas = p.nuevas; await cargar(); }
+      await new Promise(r => setTimeout(r, 1200));
+    }
+  } catch { avisar("El programa se ha cerrado. Vuelve a abrirlo y recarga esta página.", true); }
+  vigilando = false;
+}
+$("buscar").onclick = async () => { $("buscar").disabled = true; try { await api("actualizar", {}); vigilar(); } catch (e) { avisar(e.message, true); $("buscar").disabled = false; } };
+$("abrir-filtros").onclick = abrirFiltros;
+$("csv").onclick = csv;
+$("mas").onclick = () => { ver.limite += TANDA; pintarLista(); };
+$("quitar").onclick = () => {
+  Object.assign(ver, { texto: "", nivel: "am", importe: 0, dia: "", limite: TANDA }); ver.provincias.clear();
+  $("texto").value = ""; $("nivel").value = "am"; $("importe").value = "0"; pintar();
+};
+$("texto").oninput = e => { ver.texto = e.target.value.trim(); ver.limite = TANDA; pintarMedidor(); pintarProvincias(); pintarLista(); };
+for (const k of ["nivel", "importe", "orden"]) $(k).onchange = e => { ver[k] = k === "importe" ? Number(e.target.value) : e.target.value; ver.limite = TANDA; pintar(); };
+if (ES_WEB) {
+  for (const id of ["buscar", "abrir-filtros"]) $(id).hidden = !REPO;
+  $("buscar").onclick = () => window.open(`${REPO}/actions/workflows/buscar.yml`, "_blank", "noopener");
+  $("guardar").textContent = "Copiar los cambios";
+  $("t-dialogo").nextElementSibling.textContent = "Elige lo que quieras y copia los cambios: después se pegan en GitHub.";
+}
+try { await cargar(); } catch (e) { avisar(e.message, true); }
+if (!ES_WEB) vigilar();
+</script>
+</body>
+</html>

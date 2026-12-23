@@ -1,0 +1,78 @@
+name: Buscar licitaciones
+
+on:
+  schedule:
+    - cron: "41 5 * * *" # 6:41 en invierno, 7:41 en verano
+  workflow_dispatch:
+  push:
+    paths: [config.json, licitaciones.py, panel.html, .github/workflows/buscar.yml]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: buscar
+
+env:
+  TZ: Europe/Madrid
+
+jobs:
+  buscar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    environment:
+      name: github-pages
+      url: ${{ steps.web.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Recuperar lo ya leído
+        uses: actions/cache/restore@v6
+        with:
+          path: licitaciones.db
+          key: licitaciones-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: licitaciones-
+
+      - name: Buscar novedades
+        run: python3 -u licitaciones.py actualizar
+
+      - name: Guardar lo leído
+        if: ${{ always() }}
+        uses: actions/cache/save@v6
+        with:
+          path: licitaciones.db
+          key: licitaciones-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Crear el panel
+        run: python3 licitaciones.py publicar web
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web
+
+      - name: Publicar el panel
+        id: web
+        uses: actions/deploy-pages@v5
+
+      - name: Avisar por correo
+        env:
+          CORREO_USUARIO: ${{ secrets.CORREO_USUARIO }}
+          CORREO_CLAVE: ${{ secrets.CORREO_CLAVE }}
+          CORREO_PARA: ${{ secrets.CORREO_PARA }}
+          CORREO_SERVIDOR: ${{ secrets.CORREO_SERVIDOR }}
+          PANEL_URL: ${{ steps.web.outputs.page_url }}
+        run: python3 licitaciones.py correo
+
+      # GitHub apaga las búsquedas programadas si el proyecto pasa 60 días sin cambios.
+      - name: Mantener la búsqueda activa
+        run: |
+          date +%Y-%m > ultimo-mes.txt
+          git add ultimo-mes.txt
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Mantener la búsqueda activa"
+            git push || true
+          fi
