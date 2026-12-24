@@ -4,6 +4,10 @@ on:
   schedule:
     - cron: "41 5 * * *" # 6:41 en invierno, 7:41 en verano
   workflow_dispatch:
+    inputs:
+      minutos:
+        description: Minutos que puede durar como mucho
+        default: "60"
   push:
     paths: [config.json, licitaciones.py, panel.html, .github/workflows/buscar.yml]
 
@@ -21,7 +25,7 @@ env:
 jobs:
   buscar:
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 340
     environment:
       name: github-pages
       url: ${{ steps.web.outputs.page_url }}
@@ -39,7 +43,7 @@ jobs:
       # Al cambiar el panel o los filtros no hace falta buscar otra vez: basta con publicarlo.
       - name: Buscar novedades
         if: ${{ github.event_name != 'push' || steps.base.outputs.cache-matched-key == '' }}
-        run: python3 -u licitaciones.py actualizar --minutos 60
+        run: python3 -u licitaciones.py actualizar --minutos "${{ inputs.minutos || 60 }}"
 
       - name: Crear el panel
         run: python3 licitaciones.py publicar web

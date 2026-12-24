@@ -88,6 +88,8 @@ PORTALES = {"bilbao.eus": "ES213", "euskadi.eus": "ES21", "euskadi.net": "ES21",
 TIPOS = {"1": "Suministro", "2": "Servicio", "3": "Obra", "21": "Gestión de servicios",
          "31": "Concesión de obra", "40": "Concesión de servicio", "7": "Especial",
          "8": "Privado", "50": "Patrimonial"}
+RESULTADOS = {"1": "adjudicada", "2": "adjudicada", "8": "adjudicada", "9": "adjudicada",
+              "3": "desierta", "6": "desierta", "7": "desierta", "4": "desistimiento", "5": "renuncia"}
 
 # ---------------------------------------------------------- configuración ---
 CONFIG_INICIAL = {
@@ -346,13 +348,29 @@ def leer_entrada(e, fuente):
             u = enlace(txt(d, "Attachment", "ExternalReference", "URI"))
             if u:
                 documentos.append({"nombre": nombre, "url": u})
-    ganadores = []
+    ganadores, resultados = [], []
     for r in hijos(status, "TenderResult"):
         importe = numero(txt(r, "AwardedTenderedProject", "LegalMonetaryTotal", "TaxExclusiveAmount"))
+        nombres = []
         for w in hijos(r, "WinningParty"):
             n = txt(w, "PartyName", "Name")
+            if n and n not in nombres:
+                nombres.append(n)
             if n and not any(g["nombre"] == n and g["importe"] == importe for g in ganadores):
                 ganadores.append({"nombre": n, "importe": importe})
+        cuantas = numero(txt(r, "ReceivedTenderQuantity"))
+        resultados.append({
+            "lote": txt(r, "AwardedTenderedProject", "ProcurementProjectLotID"),
+            "tipo": RESULTADOS.get(txt(r, "ResultCode"), ""), "fecha": txt(r, "AwardDate")[:10],
+            "empresas": int(cuantas) if cuantas is not None else None, "ganadores": nombres,
+            "importe": importe, "menor": numero(txt(r, "LowerTenderAmount")) or None,
+            "mayor": numero(txt(r, "HigherTenderAmount")) or None})
+    avisos = [txt(d, "IssueDate")[:10]
+              for v in hijos(status, "ValidNoticeInfo")
+              if txt(v, "NoticeTypeCode") in ("DOC_CAN_ADJ", "DOC_FORM")
+              for s in hijos(v, "AdditionalPublicationStatus")
+              for d in hijos(s, "AdditionalPublicationDocumentReference")]
+    resuelto = max([r["fecha"] for r in resultados], default="") or min(filter(None, avisos), default="")
 
     presupuesto = hijo(proyecto, "BudgetAmount")
     valor = numero(txt(presupuesto, "EstimatedOverallContractAmount"))
@@ -366,6 +384,7 @@ def leer_entrada(e, fuente):
         "importe": numero(txt(presupuesto, "TaxExclusiveAmount")) or valor, "valor": valor,
         "publicado": min([f for f in fechas if f[1]], default=("", ""))[1], "limite": limite,
         "lotes": lotes, "documentos": documentos, "ganadores": ganadores,
+        "resultados": resultados, "resuelto": resuelto if resultados else "",
     }
 
 
@@ -405,10 +424,11 @@ def leer_pagina(datos, fuente):
 
 
 # ----------------------------------------------------------- base de datos ---
-JSONES = ("cpv", "zona", "nuts", "lotes", "documentos", "ganadores", "motivos")
+JSONES = ("cpv", "zona", "nuts", "lotes", "documentos", "ganadores", "resultados", "motivos")
+LECTURA = 2  # sube cuando se guardan datos nuevos de cada anuncio, para volver a leer los recientes
 CAMPOS = ("id", "actualizado", "fuente", "estado", "expediente", "titulo", "organo", "padre",
           "url", "tipo", "cpv", "zona", "nuts", "fuera", "importe", "valor", "publicado",
-          "limite", "lotes", "documentos", "ganadores")
+          "limite", "lotes", "documentos", "ganadores", "resultados", "resuelto")
 
 
 def abrir():
@@ -429,7 +449,26 @@ def abrir():
       n INTEGER PRIMARY KEY AUTOINCREMENT, fuente TEXT, url TEXT, hasta TEXT);
     CREATE TABLE IF NOT EXISTS ajustes(clave TEXT PRIMARY KEY, valor TEXT);
     """)
+    ampliar(db)
     return db
+
+
+def ampliar(db):
+    """Añade las columnas nuevas a una base ya creada y deja apuntada la relectura de lo reciente.
+
+    La relectura es un tramo más: se hace a ratos, después de las novedades de cada día."""
+    if "lectura" in {c["name"] for c in db.execute("PRAGMA table_info(licitaciones)")}:
+        return
+    with db:
+        db.execute("ALTER TABLE licitaciones ADD COLUMN resultados TEXT DEFAULT '[]'")
+        db.execute("ALTER TABLE licitaciones ADD COLUMN resuelto TEXT DEFAULT ''")
+        db.execute("ALTER TABLE licitaciones ADD COLUMN lectura INTEGER DEFAULT 1")
+        db.execute("ALTER TABLE tramos ADD COLUMN relectura INTEGER DEFAULT 0")
+        hasta = (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%S")
+        for fuente, (_, ruta) in FUENTES.items():
+            if db.execute("SELECT 1 FROM licitaciones WHERE fuente=? LIMIT 1", (fuente,)).fetchone():
+                db.execute("INSERT INTO tramos(fuente,url,hasta,relectura) VALUES(?,?,?,1)",
+                           (fuente, SERVIDORES[0] + ruta, hasta))
 
 
 def ajuste(db, clave, valor=None):
@@ -454,17 +493,17 @@ def guardar_pagina(db, entradas, bajas, clasificar, ahora):
         db.execute("INSERT INTO bajas VALUES(?,?) ON CONFLICT(id) DO UPDATE SET "
                    "cuando=max(cuando, excluded.cuando)", (ref, cuando))
     for x in entradas:
-        previa = db.execute("SELECT actualizado, limite, estado, cambio FROM licitaciones WHERE id=?",
+        previa = db.execute("SELECT actualizado, limite, estado, cambio, lectura FROM licitaciones WHERE id=?",
                             (x["id"],)).fetchone()
         # El feed va de lo más nuevo a lo más viejo: una versión anterior no pisa a la actual.
-        if previa and previa["actualizado"] >= x["actualizado"]:
+        if previa and (previa["actualizado"], previa["lectura"]) >= (x["actualizado"], LECTURA):
             continue
         puntos, nivel, motivos = clasificar(texto_de(x), x["cpv"])
         cambio = previa["cambio"] if previa else ""
         if previa and x["limite"] and previa["limite"] and x["limite"] != previa["limite"]:
             cambio = f"El plazo ha cambiado: antes {dia(previa['limite'])}, ahora {dia(x['limite'])}"
         fila = {k: json.dumps(x[k], ensure_ascii=False) if k in JSONES else x[k] for k in CAMPOS}
-        fila.update(puntos=puntos, nivel=nivel, cambio=cambio, visto=ahora,
+        fila.update(puntos=puntos, nivel=nivel, cambio=cambio, visto=ahora, lectura=LECTURA,
                     motivos=json.dumps(motivos, ensure_ascii=False))
         cols = list(fila)
         db.execute(
@@ -582,39 +621,46 @@ def actualizar(dias=None, avisar=None, minutos=None):
         progreso.poner(activo=True, texto="Conectando", avance=0, errores=[], fin="", **tot)
 
         with closing(abrir()) as db:
-            for i, (fuente, (nombre, ruta)) in enumerate(FUENTES.items()):
+            # Primero lo nuevo de las dos fuentes; si queda tiempo, la relectura de lo ya guardado.
+            pasos = [(f, 0) for f in FUENTES] + [
+                (f, 1) for f in FUENTES
+                if db.execute("SELECT 1 FROM tramos WHERE fuente=? AND relectura=1", (f,)).fetchone()]
+            for i, (fuente, relectura) in enumerate(pasos):
+                nombre, ruta = FUENTES[fuente]
                 tope = ajuste(db, "tope_" + fuente)
                 hasta = tope
                 if dias or not tope:
                     margen = timedelta(days=dias or cfg["dias_primera_carga"])
                     hasta = (ahora - margen).strftime("%Y-%m-%dT%H:%M:%S")
 
-                def anotar(p, url_actual, inicio):
+                def anotar(p, inicio):
                     entradas, bajas, _, _, vieja, total = p
                     tot["nuevas"] += guardar_pagina(db, entradas, bajas, clasificar, sello)
                     tot["paginas"] += 1
                     tot["leidas"] += total
                     if vieja:
-                        ajuste(db, "leido_" + fuente, vieja)
+                        ajuste(db, ("releido_" if relectura else "leido_") + fuente, vieja)
                     trecho = _segundos(sello, inicio) or 1
                     parte = min(1, max(0, _segundos(sello, vieja or sello) / trecho))
-                    t = f"{nombre}: leído hasta el {vieja[8:10]}/{vieja[5:7]}" if vieja else nombre
-                    progreso.poner(texto=t, avance=(i + parte) / len(FUENTES), **tot)
+                    verbo = "releído" if relectura else "leído"
+                    t = f"{nombre}: {verbo} hasta el {vieja[8:10]}/{vieja[5:7]}" if vieja else nombre
+                    progreso.poner(texto=t, avance=(i + parte) / len(pasos), **tot)
                     avisar(f"{t} ({tot['leidas']} anuncios, {tot['nuevas']} nuevas para ti)")
 
                 try:
-                    progreso.poner(texto=nombre, avance=i / len(FUENTES))
-                    url, p = portada(ruta, fuente)
-                    with db:
-                        anotar(p, url, hasta)
-                        if p[2] and p[4] > hasta:
-                            db.execute("INSERT INTO tramos(fuente,url,hasta) VALUES(?,?,?)",
-                                       (fuente, urljoin(url, p[2]), hasta))
-                        if p[3] > tope:
-                            ajuste(db, "tope_" + fuente, p[3])
+                    progreso.poner(texto=nombre, avance=i / len(pasos))
+                    if not relectura:
+                        url, p = portada(ruta, fuente)
+                        with db:
+                            anotar(p, hasta)
+                            if p[2] and p[4] > hasta:
+                                db.execute("INSERT INTO tramos(fuente,url,hasta) VALUES(?,?,?)",
+                                           (fuente, urljoin(url, p[2]), hasta))
+                            if p[3] > tope:
+                                ajuste(db, "tope_" + fuente, p[3])
                     while True:
-                        t = db.execute("SELECT * FROM tramos WHERE fuente=? ORDER BY n DESC LIMIT 1",
-                                       (fuente,)).fetchone()
+                        t = db.execute("SELECT * FROM tramos WHERE fuente=? AND relectura=? ORDER BY n DESC LIMIT 1",
+                                       (fuente, relectura)).fetchone()
                         if not t:
                             break
                         if fin and time.monotonic() > fin:
@@ -623,7 +669,7 @@ def actualizar(dias=None, avisar=None, minutos=None):
                         time.sleep(0.3)
                         p = pagina(t["url"], fuente)
                         with db:
-                            anotar(p, t["url"], t["hasta"])
+                            anotar(p, t["hasta"])
                             sig = urljoin(t["url"], p[2]) if p[2] else None
                             if sig and sig != t["url"] and (not p[4] or p[4] > t["hasta"]):
                                 db.execute("UPDATE tramos SET url=? WHERE n=?", (sig, t["n"]))
@@ -631,7 +677,8 @@ def actualizar(dias=None, avisar=None, minutos=None):
                                 db.execute("DELETE FROM tramos WHERE n=?", (t["n"],))
                 except (OSError, EOFError, NoEsFeed) as e:
                     motivo = explicar(e)
-                    errores.append(f"{nombre}: {motivo}")
+                    if not relectura:
+                        errores.append(f"{nombre}: {motivo}")
                     avisar(f"{nombre}: no se ha podido completar ({motivo})")
             with db:
                 if len(errores) < len(FUENTES):
@@ -736,7 +783,7 @@ def fase(f, ahora, hoy):
         reciente = f["publicado"] >= (hoy - timedelta(days=45)).strftime("%Y-%m-%d")
         return "abierta" if reciente else "cerrada"
     if e in ("ADJ", "RES"):
-        return "adjudicada" if json.loads(f["ganadores"]) else "resuelta"
+        return "adjudicada" if json.loads(f["ganadores"]) else "desierta"
     return "anulada" if e == "ANUL" else "cerrada"
 
 
@@ -757,8 +804,12 @@ def listado(db, cfg, momento=None):
         zona = json.loads(f["zona"])
         if not f["marca"] and not f["nota"] and not en_zona(zona, elegidas):
             continue
-        x = {k: json.loads(f[k]) if k in JSONES else f[k] for k in f.keys() if k != "fuente"}
+        x = {k: json.loads(f[k]) if k in JSONES else f[k] for k in f.keys() if k not in ("fuente", "lectura")}
         x["fase"] = fase(f, ahora, hoy)
+        if not x["resultados"]:  # leídas antes de guardar el detalle de la resolución
+            x["resultados"] = [{"lote": "", "tipo": "adjudicada", "fecha": "", "empresas": None,
+                                "ganadores": [g["nombre"]], "importe": g["importe"],
+                                "menor": None, "mayor": None} for g in x["ganadores"]]
         x["convoca"] = convocante(f["organo"] or "", f["padre"] or "", f["url"] or "")
         salida.append(x)
     return salida
@@ -835,8 +886,9 @@ def datos_panel(db, cfg):
             "nombres": {**PROVINCIAS, **REGIONES}, "todas": list(PROVINCIAS),
             "ultima": ajuste(db, "ultima"), "primera": ajuste(db, "primera"),
             "fuentes": [{"nombre": n, "hasta": ajuste(db, "tope_" + f),
-                         "falta": ajuste(db, "leido_" + f) if db.execute(
-                             "SELECT 1 FROM tramos WHERE fuente=?", (f,)).fetchone() else ""}
+                         **{clave: ajuste(db, a + f) if db.execute(
+                             "SELECT 1 FROM tramos WHERE fuente=? AND relectura=?", (f, r)).fetchone() else ""
+                            for clave, a, r in (("falta", "leido_", 0), ("relee", "releido_", 1))}}
                         for f, (n, _) in FUENTES.items()]}
 
 
