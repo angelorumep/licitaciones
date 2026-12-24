@@ -88,7 +88,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .fila h2 { margin: 0; font-size: 17px; line-height: 1.4; font-weight: 600; max-width: 74ch; text-wrap: pretty; overflow-wrap: anywhere; }
 .fila h2 a { color: inherit; text-decoration-color: var(--raya); text-underline-offset: 3px; }
 .fila h2 a:hover { text-decoration-color: currentColor; }
-.fila .quien { margin: 3px 0 0; color: var(--suave); font-size: 15px; }
+.datos { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, .8fr) minmax(0, 1.2fr); gap: 2px 20px; margin: 9px 0 0; font-size: 15px; line-height: 1.4; }
+.datos dt { color: var(--suave); font-size: 14px; }
+.datos dd { margin: 0; overflow-wrap: anywhere; }
+.datos .limite dd { font-weight: 600; }
+.datos .urge dd { color: var(--urge); }
 .porque { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 9px 0 0; padding: 0; list-style: none; font-size: 14px; }
 .porque li { padding: 1px 8px; border: 1px solid var(--raya); border-radius: 3px; }
 .porque .palabra { background: light-dark(#edf2f6, #1e3349); }
@@ -137,6 +141,9 @@ dialog .botones output { margin-right: auto; color: var(--urge); font-size: 15px
 @media (max-width: 720px) {
   .cabecera .acciones { margin-left: 0; }
   .fila { grid-template-columns: 74px minmax(0, 1fr); gap: 4px 12px; padding-right: 14px; }
+  .datos { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .datos > div { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 10px; }
+  .datos dt { font-size: inherit; }
   .plazo b { font-size: 32px; }
   .lado { grid-column: 2; text-align: left; margin-top: 6px; }
   .lado b { display: inline; margin-right: 8px; }
@@ -282,7 +289,7 @@ function pasa(x, salvo = "") {
   if (salvo !== "provincia" && ver.provincias.size && ![...ver.provincias].some(p => enProvincia(x, p))) return false;
   if (salvo !== "dia" && ver.dia && x.limite.slice(0, 10) !== ver.dia) return false;
   if (ver.texto) {
-    x._t ??= plano([x.titulo, x.organo, x.padre, x.expediente, ...x.lotes.map(l => l.nombre), ...x.ganadores.map(g => g.nombre)].join(" "));
+    x._t ??= plano([x.titulo, x.convoca, x.organo, x.padre, x.expediente, ...x.lotes.map(l => l.nombre), ...x.ganadores.map(g => g.nombre)].join(" "));
     if (!plano(ver.texto).split(/\s+/).every(p => x._t.includes(p))) return false;
   }
   return true;
@@ -363,11 +370,19 @@ function pintarLista() {
 }
 const esNueva = x => datos.ultima !== datos.primera && x.visto === datos.ultima;
 function cajaPlazo(x) {
-  if (x.fase !== "abierta") return el("div", { class: "plazo" }, el("b", { class: "letra" }, FASES[x.fase]), x.limite ? fecha(x.limite, { day: "numeric", month: "short", year: "numeric" }) : "");
+  if (x.fase !== "abierta") return el("div", { class: "plazo" }, el("b", { class: "letra" }, FASES[x.fase]));
   if (!x.limite) return el("div", { class: "plazo" }, el("b", { class: "letra" }, "Sin fecha"), "mira la ficha");
-  const n = faltan(x.limite), hora = x.limite.slice(11, 16);
-  return el("div", { class: "plazo" + (n <= 3 ? " urge" : "") }, el("b", { class: n > 0 ? "" : "letra" }, n > 0 ? String(n) : "Hoy"), n > 0 ? (n === 1 ? "día" : "días") : "",
-    n > 0 ? el("br") : "", `${fecha(x.limite, { weekday: "short", day: "numeric", month: "short" })}`, hora !== "23:59" ? [el("br"), hora] : "");
+  const n = faltan(x.limite);
+  return el("div", { class: "plazo" + (n <= 3 ? " urge" : "") }, el("b", { class: n > 0 ? "" : "letra" }, n > 0 ? String(n) : "Hoy"), n > 0 ? (n === 1 ? "día" : "días") : "último día");
+}
+function claves(x) {
+  const hora = x.limite.slice(11, 16), corta = { day: "numeric", month: "short", year: "numeric" };
+  const limite = x.limite ? fecha(x.limite, { weekday: "short", ...corta }) + (hora !== "23:59" ? `, ${hora}` : "") : "Sin dato";
+  const par = (clase, t, v) => el("div", { class: clase }, el("dt", {}, t), el("dd", {}, v));
+  return el("dl", { class: "datos" },
+    par("", "Convoca", x.convoca || "Sin dato"),
+    par("", "Publicada", x.publicado ? fecha(x.publicado + "T12:00", corta) : "Sin dato"),
+    par("limite" + (x.fase === "abierta" && x.limite && faltan(x.limite) <= 3 ? " urge" : ""), "Fecha límite", limite));
 }
 function fila(x) {
   const abierto = abiertos.has(x.id);
@@ -380,7 +395,7 @@ function fila(x) {
     cajaPlazo(x),
     el("div", {},
       el("h2", {}, url ? el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, x.titulo) : x.titulo),
-      el("p", { class: "quien" }, x.organo + (x.padre ? ` (${x.padre})` : "")),
+      claves(x),
       x.cambio && x.fase === "abierta" ? el("p", { class: "cambio" }, x.cambio) : "",
       el("ul", { class: "porque", "aria-label": "Por qué aparece" }, esNueva(x) ? el("li", { class: "nueva" }, "Nueva") : "", x.motivos.map(([t, n]) => el("li", { class: t }, n)))),
     el("div", { class: "lado" }, el("b", {}, euros(x.importe) || "Sin importe"), zona(x), x.fuera ? el("div", {}, "Se ejecuta fuera") : ""),
@@ -401,9 +416,9 @@ function detalle(x) {
   nota.value = x.nota || "";
   return el("div", { class: "detalle" },
     el("dl", {},
+      par("Órgano que contrata", x.organo + (x.padre && x.padre !== x.organo ? ` (${x.padre})` : "")),
       par("Expediente", x.expediente), par("Tipo", x.tipo),
       par("Presupuesto sin IVA", euros(x.importe)), par("Valor estimado", x.valor && x.valor !== x.importe ? euros(x.valor) : ""),
-      par("Publicada", x.publicado ? fecha(x.publicado + "T12:00", { day: "numeric", month: "long", year: "numeric" }) : ""),
       par("Códigos CPV", x.cpv.join(", ")), par("Lugar de ejecución", x.nuts.join(", ")),
       x.ganadores.length ? par(x.ganadores.length > 1 ? "Adjudicatarios" : "Adjudicatario", x.ganadores.map(g => g.nombre + (g.importe ? ` (${euros(g.importe)})` : "")).join("; ")) : "",
       x.lotes.length ? par("Lotes", el("ol", {}, x.lotes.map(l => el("li", {}, (l.nombre || "Sin nombre") + (l.importe ? `, ${euros(l.importe)}` : ""))))) : ""),
@@ -418,8 +433,8 @@ function avisar(texto, mal = false, avance) {
 /* ---------- descarga para Excel ---------- */
 function csv() {
   const celda = v => { let t = String(v ?? ""); if (/^[=+\-@\t]/.test(t)) t = "'" + t; return `"${t.replaceAll('"', '""')}"`; };
-  const filas = [["Relevancia", "Cierre", "Título", "Organismo", "Provincia", "Presupuesto sin IVA", "Estado", "Expediente", "Por qué", "Adjudicatario", "Nota", "Enlace"],
-    ...seleccion().map(x => [x.nivel, x.limite.replace("T", " "), x.titulo, x.organo, zona(x), x.importe ? String(x.importe).replace(".", ",") : "", x.fase, x.expediente, x.motivos.map(m => m[1]).join(", "), x.ganadores.map(g => g.nombre).join("; "), x.nota, x.url])];
+  const filas = [["Relevancia", "Publicada", "Fecha límite", "Título", "Convoca", "Órgano que contrata", "Provincia", "Presupuesto sin IVA", "Estado", "Expediente", "Por qué", "Adjudicatario", "Nota", "Enlace"],
+    ...seleccion().map(x => [x.nivel, x.publicado, x.limite.replace("T", " "), x.titulo, x.convoca, x.organo, zona(x), x.importe ? String(x.importe).replace(".", ",") : "", x.fase, x.expediente, x.motivos.map(m => m[1]).join(", "), x.ganadores.map(g => g.nombre).join("; "), x.nota, x.url])];
   const u = URL.createObjectURL(new Blob(["\ufeff" + filas.map(f => f.map(celda).join(";")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
   el("a", { href: u, download: `licitaciones ${iso(new Date())}.csv` }).click();
   setTimeout(() => URL.revokeObjectURL(u), 5000);

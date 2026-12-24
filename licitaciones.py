@@ -103,10 +103,10 @@ CONFIG_INICIAL = {
         "normales": ["video", "audio", "audioguia", "monitor", "tele", "television",
                      "televisivo", "evento", "congreso", "conferencia", "ponencia",
                      "concierto", "streaming", "congres", "congressos", "esdeveniment",
-                     "concert", "bideo*", "telebista*", "kongresu*", "biltzar*",
+                     "concert", "videoservidor", "uhd", "bideo*", "telebista*", "kongresu*", "biltzar*",
                      "jardunaldi*", "ekitaldi*", "kontzertu*", "erakusketa*",
                      "jornadas", "feria", "exposicion", "escenic*", "escenograf*"],
-        "debiles": ["asistencia tecnica", "telecomunicacion*", "videovigilancia",
+        "debiles": ["asistencia tecnica", "videovigilancia",
                     "escenario", "festival", "carpa", "azoka*"],
         "ignorar": ["pantalla acustica", "pantalla antirruido", "pantalla de pilotes",
                     "pantalla de micropilotes", "muro pantalla", "pantalla vegetal",
@@ -131,7 +131,7 @@ CONFIG_INICIAL = {
         {"cpv": "5131", "nombre": "Instalación de imagen y sonido", "nivel": "alta"},
         {"cpv": "5034", "nombre": "Mantenimiento audiovisual", "nivel": "alta"},
         {"cpv": "9237", "nombre": "Técnicos de sonido", "nivel": "alta"},
-        {"cpv": "32", "nombre": "Equipos de telecomunicaciones", "nivel": "media"},
+        {"cpv": "32", "nombre": "Equipos de telecomunicaciones", "nivel": "no"},
         {"cpv": "921", "nombre": "Producción de cine y vídeo", "nivel": "media"},
         {"cpv": "922", "nombre": "Servicios de radio y televisión", "nivel": "media"},
         {"cpv": "7993", "nombre": "Diseño especializado", "nivel": "media"},
@@ -335,7 +335,7 @@ def leer_entrada(e, fuente):
     if limite:
         limite += "T" + (txt(plazo, "EndTime")[:5] or "23:59")
 
-    fechas = [txt(d, "IssueDate")[:10]
+    fechas = [(txt(v, "NoticeTypeCode") != "DOC_CN", txt(d, "IssueDate")[:10])
               for v in hijos(status, "ValidNoticeInfo")
               for s in hijos(v, "AdditionalPublicationStatus")
               for d in hijos(s, "AdditionalPublicationDocumentReference")]
@@ -364,7 +364,7 @@ def leer_entrada(e, fuente):
         "tipo": TIPOS.get(txt(proyecto, "TypeCode"), ""), "cpv": cpvs, "zona": zona,
         "nuts": nuts, "fuera": int(fuera),
         "importe": numero(txt(presupuesto, "TaxExclusiveAmount")) or valor, "valor": valor,
-        "publicado": min([f for f in fechas if f], default=""), "limite": limite,
+        "publicado": min([f for f in fechas if f[1]], default=("", ""))[1], "limite": limite,
         "lotes": lotes, "documentos": documentos, "ganadores": ganadores,
     }
 
@@ -678,6 +678,54 @@ def importar(fichero):
 
 
 # --------------------------------------------------------------- consulta ---
+GOBIERNOS = ("Gobierno Vasco", "Gobierno de Navarra", "Gobierno de La Rioja", "Gobierno de Aragón",
+             "Gobierno de Cantabria", "Junta de Castilla y León")
+COMUNIDADES = {"comunidad de la rioja": "Gobierno de La Rioja",
+               "comunidad autonoma de la rioja": "Gobierno de La Rioja",
+               "comunidad autonoma de cantabria": "Gobierno de Cantabria",
+               "comunidad autonoma de aragon": "Gobierno de Aragón",
+               "diputacion general de aragon": "Gobierno de Aragón"}
+DEPARTAMENTO = re.compile(r"^(vice)?consejer|^departamento|^direccion general|^secretaria|^subdireccion|"
+                          r"^el director|^la directora|^servicio de |^direccion de ")
+ENTIDAD = re.compile(r"\b(?:del|de la|de los|de las|de)\s+((?:Ayuntamiento|Diputaci[oó]n|Comarca|Mancomunidad|"
+                     r"Universidad|Consorcio|Concejo|Junta Vecinal|Entidad Local|Parlamento)\b.+)$", re.I)
+
+
+def legible(nombre):
+    """AYUNTAMIENTO DE LEÓN -> Ayuntamiento de León."""
+    if len(nombre) < 12 or nombre != nombre.upper():
+        return nombre
+    menores = {"de", "del", "la", "las", "los", "el", "y", "e", "en"}
+    return " ".join(p if i and p in menores
+                    else p.upper() if re.fullmatch(r"(\w\.)+,?|s[alm]u?[.,]?", p) else p[:1].upper() + p[1:]
+                    for i, p in enumerate(nombre.lower().split()))
+
+
+def convocante(organo, padre, url):
+    """Quién convoca, en corto: el ayuntamiento, la diputación, el gobierno o el ente público.
+
+    Los datos oficiales dan el órgano que firma («Alcaldía del Ayuntamiento de...») y, a
+    veces, la entidad a la que pertenece, cada portal a su manera."""
+    o, p = plano(organo), plano(padre)
+    servidor = urlparse(url).netloc.lower()
+    if p in COMUNIDADES:
+        return COMUNIDADES[p] if DEPARTAMENTO.search(o) or not organo else legible(organo)
+    if DEPARTAMENTO.search(o) or DEPARTAMENTO.search(p):
+        for g in GOBIERNOS:
+            if plano(g) == p or o.endswith(" " + plano(g)):
+                return g
+        if DEPARTAMENTO.search(p) and servidor.endswith("navarra.es"):
+            return "Gobierno de Navarra"
+        if not padre and servidor.endswith("jcyl.es"):
+            return "Junta de Castilla y León"
+    if p and o.startswith(p) and o != p:
+        return legible(padre)
+    m = ENTIDAD.search(organo)
+    if m and not re.match(r"(?i)(servicios|sociedad|empresa|fundaci|patronato|instituto)", organo):
+        return legible(padre if plano(m.group(1)) in p else m.group(1))
+    return legible(padre or organo)
+
+
 def fase(f, ahora, hoy):
     e = f["estado"]
     if e == "PRE":
@@ -711,6 +759,7 @@ def listado(db, cfg, momento=None):
             continue
         x = {k: json.loads(f[k]) if k in JSONES else f[k] for k in f.keys() if k != "fuente"}
         x["fase"] = fase(f, ahora, hoy)
+        x["convoca"] = convocante(f["organo"] or "", f["padre"] or "", f["url"] or "")
         salida.append(x)
     return salida
 
@@ -739,15 +788,16 @@ def enviar_correo(cfg, db):
     e = html.escape
     bloques, planas = [], []
     for x in filas:
-        plazo = f"Cierra el {dia(x['limite'])}" if x["limite"] else "Sin fecha de cierre"
-        datos = f"{nombres_zona(x['zona'])}. {euros(x['importe'])}. {plazo}."
+        publicada = f"{x['publicado'][8:10]}/{x['publicado'][5:7]}" if x["publicado"] else "sin dato"
+        datos = (f"Publicada: {publicada}. Fecha límite: {dia(x['limite'])}. "
+                 f"{nombres_zona(x['zona'])}. {euros(x['importe'])}.")
         por = ", ".join(m[1] for m in x["motivos"])
         bloques.append(
             f'<tr><td style="padding:14px 0;border-bottom:1px solid #d5dbe1">'
             f'<a href="{e(x["url"], True)}" style="font-weight:600;color:#0b3a6f">{e(x["titulo"])}</a>'
-            f'<br>{e(x["organo"])}<br>{e(datos)}'
+            f'<br>Convoca: {e(x["convoca"])}<br>{e(datos)}'
             f'<br><span style="color:#5b6875">Relevancia {x["nivel"]}: {e(por)}</span></td></tr>')
-        planas.append(f"{x['titulo']}\n{x['organo']}\n{datos}\n{x['url']}\n")
+        planas.append(f"{x['titulo']}\nConvoca: {x['convoca']}\n{datos}\n{x['url']}\n")
     una = len(filas) == 1
     m = EmailMessage()
     m["Subject"] = "1 licitación nueva" if una else f"{len(filas)} licitaciones nuevas"

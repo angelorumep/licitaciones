@@ -62,6 +62,8 @@
       "congressos",
       "esdeveniment",
       "concert",
+      "videoservidor",
+      "uhd",
       "bideo*",
       "telebista*",
       "kongresu*",
@@ -78,7 +80,6 @@
     ],
     "debiles": [
       "asistencia tecnica",
-      "telecomunicacion*",
       "videovigilancia",
       "escenario",
       "festival",
@@ -165,7 +166,7 @@
     {
       "cpv": "32",
       "nombre": "Equipos de telecomunicaciones",
-      "nivel": "media"
+      "nivel": "no"
     },
     {
       "cpv": "921",
