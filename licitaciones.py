@@ -57,10 +57,10 @@ AGENTE = "Mozilla/5.0 (compatible; RastreadorLicitaciones/1.0)"
 # ---------------------------------------------------------------- fuentes ---
 SERVIDORES = ("https://contrataciondelsectorpublico.gob.es", "https://contrataciondelestado.es")
 FUENTES = {
-    "estado": ("Plataforma del Estado",
-               "/sindicacion/sindicacion_643/licitacionesPerfilesContratanteCompleto3.atom"),
     "agregadas": ("Plataformas autonómicas",
                   "/sindicacion/sindicacion_1044/PlataformasAgregadasSinMenores.atom"),
+    "estado": ("Plataforma del Estado",
+               "/sindicacion/sindicacion_643/licitacionesPerfilesContratanteCompleto3.atom"),
 }
 
 # ------------------------------------------------------------- territorio ---
@@ -562,11 +562,13 @@ progreso = Progreso()
 candado_actualizar = threading.Lock()
 
 
-def actualizar(dias=None, avisar=None):
+def actualizar(dias=None, avisar=None, minutos=None):
     """Recorre los dos feeds hasta donde se quedó la última vez.
 
     Cada tramo pendiente se guarda en la base, así que si se corta la conexión
-    la siguiente ejecución sigue por la misma página."""
+    la siguiente ejecución sigue por la misma página. Con "minutos" para al llegar
+    a ese tiempo y deja el resto para la próxima vez."""
+    fin = time.monotonic() + minutos * 60 if minutos else None
     if not candado_actualizar.acquire(blocking=False):
         return None
     try:
@@ -592,6 +594,8 @@ def actualizar(dias=None, avisar=None):
                     tot["nuevas"] += guardar_pagina(db, entradas, bajas, clasificar, sello)
                     tot["paginas"] += 1
                     tot["leidas"] += total
+                    if vieja:
+                        ajuste(db, "leido_" + fuente, vieja)
                     trecho = _segundos(sello, inicio) or 1
                     parte = min(1, max(0, _segundos(sello, vieja or sello) / trecho))
                     t = f"{nombre}: leído hasta el {vieja[8:10]}/{vieja[5:7]}" if vieja else nombre
@@ -612,6 +616,9 @@ def actualizar(dias=None, avisar=None):
                         t = db.execute("SELECT * FROM tramos WHERE fuente=? ORDER BY n DESC LIMIT 1",
                                        (fuente,)).fetchone()
                         if not t:
+                            break
+                        if fin and time.monotonic() > fin:
+                            avisar(f"{nombre}: se acaba el tiempo, el resto queda para la próxima búsqueda")
                             break
                         time.sleep(0.3)
                         p = pagina(t["url"], fuente)
@@ -777,7 +784,10 @@ def datos_panel(db, cfg):
     return {"licitaciones": listado(db, cfg), "config": config_publica(cfg),
             "nombres": {**PROVINCIAS, **REGIONES}, "todas": list(PROVINCIAS),
             "ultima": ajuste(db, "ultima"), "primera": ajuste(db, "primera"),
-            "fuentes": [{"nombre": n, "hasta": ajuste(db, "tope_" + f)} for f, (n, _) in FUENTES.items()]}
+            "fuentes": [{"nombre": n, "hasta": ajuste(db, "tope_" + f),
+                         "falta": ajuste(db, "leido_" + f) if db.execute(
+                             "SELECT 1 FROM tramos WHERE fuente=?", (f,)).fetchone() else ""}
+                        for f, (n, _) in FUENTES.items()]}
 
 
 def publicar(carpeta):
@@ -969,6 +979,7 @@ def main():
     p.add_argument("--sin-navegador", action="store_true")
     p = sub.add_parser("actualizar", help="busca novedades sin abrir el panel")
     p.add_argument("--dias", type=int, help="vuelve a leer los últimos N días")
+    p.add_argument("--minutos", type=float, help="para al cabo de N minutos y sigue la próxima vez")
     p.add_argument("--correo", action="store_true", help="envía las nuevas por correo")
     p = sub.add_parser("importar", help="carga un .zip o .atom descargado a mano")
     p.add_argument("fichero")
@@ -979,7 +990,7 @@ def main():
     o = a.parse_args()
 
     if o.orden == "actualizar":
-        r = actualizar(o.dias, avisar=lambda t: print("  " + t, flush=True))
+        r = actualizar(o.dias, lambda t: print(f"  {datetime.now():%H:%M:%S} {t}", flush=True), o.minutos)
         if r is None:
             raise SystemExit("Ya hay una búsqueda en marcha.")
         print(f"Leídos {r['leidas']} anuncios, {r['nuevas']} nuevas para ti.")

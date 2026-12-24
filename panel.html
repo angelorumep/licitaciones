@@ -160,6 +160,7 @@ dialog .botones output { margin-right: auto; color: var(--urge); font-size: 15px
 <main class="ancho">
   <div id="aviso" class="aviso" role="status" hidden></div>
   <div id="retraso" class="aviso mal" hidden></div>
+  <div id="falta" class="aviso" hidden></div>
   <section class="medidor" aria-label="Cierres de las próximas seis semanas">
     <div class="dias" id="dias"></div>
     <div class="meses" id="meses" aria-hidden="true"></div>
@@ -471,6 +472,9 @@ async function cargar() {
   const d = new Date(), ahora = `${iso(d)}T${d.toTimeString().slice(0, 5)}`;
   for (const x of datos.licitaciones) if (x.fase === "abierta" && x.limite && x.limite < ahora) x.fase = "cerrada";
   const viejas = datos.fuentes.filter(f => f.hasta && d - new Date(f.hasta + "Z") > 3 * 864e5);
+  const incompletas = datos.fuentes.filter(f => f.falta);
+  $("falta").hidden = !incompletas.length || !ES_WEB;
+  $("falta").textContent = incompletas.map(f => `${f.nombre}: de momento está leído hasta el ${fecha(f.falta + "Z", { day: "numeric", month: "long" })}.`).join(" ") + " Los anuncios anteriores se irán añadiendo en las próximas búsquedas.";
   $("retraso").hidden = !viejas.length;
   $("retraso").textContent = viejas.map(f => `${f.nombre}: sus datos abiertos no traen nada posterior al ${fecha(f.hasta + "Z", { day: "numeric", month: "long" })}.`).join(" ") + " Lo publicado después aparecerá cuando los actualicen.";
   pintar();

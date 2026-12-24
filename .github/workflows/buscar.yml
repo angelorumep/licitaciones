@@ -21,7 +21,7 @@ env:
 jobs:
   buscar:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 100
     environment:
       name: github-pages
       url: ${{ steps.web.outputs.page_url }}
@@ -36,7 +36,7 @@ jobs:
           restore-keys: licitaciones-
 
       - name: Buscar novedades
-        run: python3 -u licitaciones.py actualizar
+        run: python3 -u licitaciones.py actualizar --minutos 60
 
       - name: Guardar lo leído
         if: ${{ always() }}
