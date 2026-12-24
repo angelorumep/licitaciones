@@ -104,7 +104,13 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .pie button, .pie summary, .pie a { color: var(--suave); }
 .pie button { padding: 4px 0; border: 0; background: none; cursor: pointer; text-decoration: underline; text-decoration-color: var(--raya); text-underline-offset: 3px; }
 .pie button:hover, .pie a:hover { color: var(--tinta); }
-.pie button[aria-pressed=true] { color: var(--tinta); font-weight: 600; }
+.pie .accion { min-height: 36px; padding: 4px 14px; border: 1px solid light-dark(#9db0c1, #4a647d); border-radius: 4px; color: var(--tinta); text-decoration: none; }
+.pie .accion:hover { background: light-dark(#e6ebf0, #20364d); }
+.pie .accion[aria-pressed=true] { background: var(--tinta); border-color: var(--tinta); color: var(--papel); }
+.pie .accion + .accion { margin-left: -8px; }
+#deshacer { position: fixed; inset-inline: 16px; bottom: max(16px, env(safe-area-inset-bottom)); z-index: 5; display: grid; justify-items: center; pointer-events: none; }
+#deshacer p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin: 0; padding: 8px 10px 8px 18px; border-radius: 6px; background: light-dark(#0b2238, #e9f0f6); color: light-dark(#ffffff, #0d1b2b); pointer-events: auto; }
+#deshacer button { min-height: 36px; padding: 4px 14px; border: 1px solid currentColor; border-radius: 4px; background: none; font-weight: 600; cursor: pointer; }
 .detalle { grid-column: 2 / -1; padding-top: 10px; font-size: 15px; }
 .detalle dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0 0 12px; }
 .detalle dt { color: var(--suave); }
@@ -202,6 +208,8 @@ dialog .botones output { margin-right: auto; color: var(--urge); font-size: 15px
   <button class="boton mas" id="mas" hidden>Ver más</button>
 </main>
 
+<div id="deshacer" role="status"></div>
+
 <dialog id="dialogo" aria-labelledby="t-dialogo">
   <form method="dialog" id="form">
     <h2 id="t-dialogo">Qué buscar</h2>
@@ -239,7 +247,7 @@ const VISTAS = [
   ["guardadas", "Guardadas", x => x.marca === "guardada"],
   ["adjudicadas", "Adjudicadas", x => x.fase === "adjudicada" && x.marca !== "descartada"],
   ["cerradas", "Cerradas", x => ["cerrada", "resuelta", "anulada"].includes(x.fase) && x.marca !== "descartada"],
-  ["descartadas", "Descartadas", x => x.marca === "descartada"],
+  ["descartadas", "Quitadas", x => x.marca === "descartada"],
 ];
 const FASES = { cerrada: "Plazo cerrado", resuelta: "Resuelta", anulada: "Anulada", adjudicada: "Adjudicada", previa: "Anuncio previo" };
 
@@ -355,6 +363,9 @@ function pintarProvincias() {
 function pintarLista() {
   const s = seleccion();
   $("lista").replaceChildren(...s.slice(0, ver.limite).map(fila));
+  pintarPie(s);
+}
+function pintarPie(s) {
   $("recuento").textContent = plural(s.length, "licitación", "licitaciones") + (ver.dia ? ` que ${s.length === 1 ? "cierra" : "cierran"} el ${fecha(ver.dia + "T12:00", { day: "numeric", month: "long" })}` : "");
   $("quitar").hidden = !(ver.dia || ver.texto || ver.importe || ver.provincias.size || ver.nivel !== "am");
   $("csv").hidden = !s.length;
@@ -365,6 +376,7 @@ function pintarLista() {
     $("vacio").replaceChildren(el("p", {}, sinNada
       ? "Aún no hay licitaciones. La primera búsqueda lee los últimos 30 días y es la más larga; después solo se descarga lo nuevo."
       : ver.vista === "guardadas" ? "Aún no has guardado ninguna. Pulsa «Guardar» en las que quieras seguir y las tendrás aquí, con tus notas."
+      : ver.vista === "descartadas" ? "No has quitado ninguna. Cuando pulses «Quitar» en una licitación pasará aquí, y podrás devolverla al panel cuando quieras."
       : "No hay ninguna con estos filtros. Prueba a incluir la relevancia baja o a quitar alguna provincia."));
   }
 }
@@ -384,14 +396,38 @@ function claves(x) {
     par("", "Publicada", x.publicado ? fecha(x.publicado + "T12:00", corta) : "Sin dato"),
     par("limite" + (x.fase === "abierta" && x.limite && faltan(x.limite) <= 3 ? " urge" : ""), "Fecha límite", limite));
 }
+/* Al guardar, quitar o devolver solo se toca esa fila, para no perder el sitio por el que vas */
+function refrescar(x) {
+  pintarResumen(); pintarMedidor(); pintarVistas(); pintarProvincias();
+  const lista = $("lista"), s = seleccion(), i = s.indexOf(x), li = [...lista.children].find(n => n.dataset.id === x.id);
+  if (li && i >= 0) li.replaceWith(fila(x));
+  else if (li) {
+    const siguiente = li.nextElementSibling || li.previousElementSibling;
+    li.remove();
+    if (s.length >= ver.limite) lista.append(fila(s[ver.limite - 1]));
+    siguiente?.querySelector("[data-quitar]")?.focus({ preventScroll: true });
+  } else if (i >= 0 && i < ver.limite) lista.insertBefore(fila(x), lista.children[i] || null);
+  pintarPie(s);
+}
+async function ponerMarca(x, marca, mensaje) {
+  const antes = x.marca;
+  x.marca = marca;
+  refrescar(x);
+  try {
+    await api("marca", { id: x.id, marca, nota: x.nota });
+    ofrecerDeshacer(mensaje, () => ponerMarca(x, antes));
+  } catch (e) { x.marca = antes; refrescar(x); avisar(e.message, true); }
+}
+let quitarAviso;
+function ofrecerDeshacer(mensaje, deshacer) {
+  clearTimeout(quitarAviso);
+  $("deshacer").replaceChildren(...(mensaje ? [el("p", {}, mensaje, el("button", { type: "button", onclick: deshacer }, "Deshacer"))] : []));
+  if (mensaje) quitarAviso = setTimeout(() => $("deshacer").replaceChildren(), 10000);
+}
 function fila(x) {
-  const abierto = abiertos.has(x.id);
-  const marcar = m => async () => {
-    const antes = x.marca; x.marca = x.marca === m ? "" : m; pintar();
-    try { await api("marca", { id: x.id, marca: x.marca, nota: x.nota }); } catch (e) { x.marca = antes; pintar(); avisar(e.message, true); }
-  };
+  const abierto = abiertos.has(x.id), guardada = x.marca === "guardada", quitada = x.marca === "descartada";
   const url = segura(x.url);
-  return el("li", { class: "fila " + (x.nivel || "baja") },
+  return el("li", { class: "fila " + (x.nivel || "baja"), "data-id": x.id },
     cajaPlazo(x),
     el("div", {},
       el("h2", {}, url ? el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, x.titulo) : x.titulo),
@@ -400,9 +436,11 @@ function fila(x) {
       el("ul", { class: "porque", "aria-label": "Por qué aparece" }, esNueva(x) ? el("li", { class: "nueva" }, "Nueva") : "", x.motivos.map(([t, n]) => el("li", { class: t }, n)))),
     el("div", { class: "lado" }, el("b", {}, euros(x.importe) || "Sin importe"), zona(x), x.fuera ? el("div", {}, "Se ejecuta fuera") : ""),
     el("div", { class: "pie" },
-      el("button", { type: "button", "aria-pressed": String(x.marca === "guardada"), onclick: marcar("guardada") }, x.marca === "guardada" ? "Guardada" : "Guardar"),
-      el("button", { type: "button", "aria-pressed": String(x.marca === "descartada"), onclick: marcar("descartada") }, x.marca === "descartada" ? "Recuperar" : "Descartar"),
-      el("button", { type: "button", "aria-expanded": String(abierto), onclick: () => { abierto ? abiertos.delete(x.id) : abiertos.add(x.id); pintarLista(); } }, abierto ? "Ocultar detalles" : x.nota ? "Detalles y tu nota" : "Detalles"),
+      quitada
+        ? el("button", { type: "button", class: "accion", "data-quitar": true, onclick: () => ponerMarca(x, "", "Devuelta al panel.") }, "Devolver al panel")
+        : [el("button", { type: "button", class: "accion", "aria-pressed": String(guardada), onclick: () => ponerMarca(x, guardada ? "" : "guardada", guardada ? "Ya no está guardada." : "") }, guardada ? "Guardada" : "Guardar"),
+          el("button", { type: "button", class: "accion", "data-quitar": true, onclick: () => ponerMarca(x, "descartada", "Quitada. La tienes en «Quitadas».") }, "Quitar")],
+      el("button", { type: "button", "aria-expanded": String(abierto), onclick: () => { abierto ? abiertos.delete(x.id) : abiertos.add(x.id); refrescar(x); } }, abierto ? "Ocultar detalles" : x.nota ? "Detalles y tu nota" : "Detalles"),
       x.documentos.filter(d => segura(d.url)).map(d => el("a", { href: d.url, target: "_blank", rel: "noopener noreferrer" }, d.nombre))),
     abierto ? detalle(x) : "");
 }
@@ -461,7 +499,7 @@ $("form").addEventListener("submit", async e => {
   if (ES_WEB) {
     try {
       await navigator.clipboard.writeText(JSON.stringify(nueva, null, 2) + "\n");
-      $("f-error").replaceChildren("Copiado. Abre ", el("a", { href: `${REPO}/edit/main/config.json`, target: "_blank", rel: "noopener" }, "config.json"), ", borra todo, pega y pulsa «Commit changes». El panel cambia en unos minutos.");
+      $("f-error").replaceChildren("Copiado. Abre ", el("a", { href: `${REPO}/edit/main/config.json`, target: "_blank", rel: "noopener" }, "config.json"), ", borra todo, pega y pulsa «Commit changes». El panel cambia en un par de minutos.");
     } catch { $("f-error").textContent = "El navegador no ha dejado copiar. Prueba con Chrome o Edge."; }
     return;
   }

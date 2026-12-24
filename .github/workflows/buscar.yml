@@ -29,21 +29,17 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Recuperar lo ya leído
+        id: base
         uses: actions/cache/restore@v6
         with:
           path: licitaciones.db
           key: licitaciones-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: licitaciones-
 
+      # Al cambiar el panel o los filtros no hace falta buscar otra vez: basta con publicarlo.
       - name: Buscar novedades
+        if: ${{ github.event_name != 'push' || steps.base.outputs.cache-matched-key == '' }}
         run: python3 -u licitaciones.py actualizar --minutos 60
-
-      - name: Guardar lo leído
-        if: ${{ always() }}
-        uses: actions/cache/save@v6
-        with:
-          path: licitaciones.db
-          key: licitaciones-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Crear el panel
         run: python3 licitaciones.py publicar web
@@ -64,6 +60,14 @@ jobs:
           CORREO_SERVIDOR: ${{ secrets.CORREO_SERVIDOR }}
           PANEL_URL: ${{ steps.web.outputs.page_url }}
         run: python3 licitaciones.py correo
+
+      # Va después del correo para recordar cuáles se han avisado ya.
+      - name: Guardar lo leído
+        if: ${{ always() }}
+        uses: actions/cache/save@v6
+        with:
+          path: licitaciones.db
+          key: licitaciones-${{ github.run_id }}-${{ github.run_attempt }}
 
       # GitHub apaga las búsquedas programadas si el proyecto pasa 60 días sin cambios.
       - name: Mantener la búsqueda activa
