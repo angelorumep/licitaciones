@@ -32,7 +32,7 @@ AGENTE = "Mozilla/5.0 (compatible; RastreadorLicitaciones/1.0)"
 CAMPOS = ("web", "correo", "telefono")
 VALE = 180     # días que se da por bueno un contacto encontrado
 REINTENTO = 30  # días hasta volver a probar con una empresa sin contacto
-LECTURA = 2    # sube cuando se saca algo nuevo de las fichas, para volver a leerlas
+LECTURA = 3    # sube cuando se saca algo nuevo de las fichas, para volver a leerlas
 
 
 # --------------------------------------------------------------- nombres ---
@@ -216,9 +216,11 @@ def leer_lotes(trozos):
         numeros = [str(i + 1) for i in range(len(lotes))]
     for l, n in zip(lotes, numeros):
         # Hay organismos que ponen el mismo nombre a todos los lotes y los distinguen en el objeto.
-        texto = l["nombre"] if nombres.count(plano(l["nombre"])) == 1 else l.get("objeto") or l["nombre"]
+        nombre, objeto = (re.sub(r"(?i)^\s*lotea?\s*n?[ºo°.]*\s*\d+\s*[:.\-–]*\s*", "", t or "").strip()
+                          for t in (l["nombre"], l.get("objeto")))
+        repetido = nombres.count(plano(l["nombre"])) > 1
         l.update(n=n, clave=plano(l["nombre"]), importe=cantidad(l.get("importe")),
-                 nombre=re.sub(r"(?i)^\s*lotea?\s*n?[ºo°.]*\s*\d+\s*[:.\-–]*\s*", "", texto).strip() or texto)
+                 nombre=objeto or nombre if repetido or not nombre else nombre)
     return lotes
 
 
