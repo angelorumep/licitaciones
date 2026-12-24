@@ -9,7 +9,7 @@ on:
         description: Minutos que puede durar como mucho
         default: "60"
   push:
-    paths: [config.json, licitaciones.py, panel.html, .github/workflows/buscar.yml]
+    paths: [config.json, licitaciones.py, contactos.py, panel.html, .github/workflows/buscar.yml]
 
 permissions:
   contents: write
@@ -45,6 +45,26 @@ jobs:
       - name: Buscar novedades
         if: ${{ github.event_name != 'push' || steps.base.outputs.cache-matched-key == '' }}
         run: python3 -u licitaciones.py actualizar --minutos "${{ inputs.minutos || 60 }}"
+
+      - name: Recuperar los contactos
+        uses: actions/cache/restore@v6
+        with:
+          path: contactos.json
+          key: contactos-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: contactos-
+
+      # Web, correo y teléfono de las empresas que ganan. Si falla, el panel sale igual.
+      - name: Buscar los contactos
+        continue-on-error: true
+        run: python3 -u licitaciones.py contactos --minutos ${{ github.event_name == 'push' && 10 || 25 }}
+
+      - name: Guardar los contactos
+        if: ${{ hashFiles('contactos.json') != '' }}
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: contactos.json
+          key: contactos-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Crear el panel
         run: |

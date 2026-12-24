@@ -12,6 +12,7 @@ licitación según las palabras y materias de config.json.
     python licitaciones.py actualizar --correo   ... y envía el resumen por correo
     python licitaciones.py importar FICHERO      carga un .zip o .atom ya descargado
     python licitaciones.py publicar CARPETA      crea la versión web del panel
+    python licitaciones.py contactos             busca web, correo y teléfono de las ganadoras
     python licitaciones.py correo                envía por correo las que no se han avisado
     python licitaciones.py programar             enseña cómo lanzarlo cada mañana
 
@@ -46,6 +47,8 @@ from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
+
+import contactos
 
 CARPETA = Path(__file__).resolve().parent
 BASE = CARPETA / "licitaciones.db"
@@ -882,14 +885,23 @@ def config_publica(cfg):
 
 
 def datos_panel(db, cfg):
-    return {"licitaciones": listado(db, cfg), "config": config_publica(cfg),
+    return contactos.anadir({"licitaciones": listado(db, cfg), "config": config_publica(cfg),
             "nombres": {**PROVINCIAS, **REGIONES}, "todas": list(PROVINCIAS),
             "ultima": ajuste(db, "ultima"), "primera": ajuste(db, "primera"),
             "fuentes": [{"nombre": n, "hasta": ajuste(db, "tope_" + f),
                          **{clave: ajuste(db, a + f) if db.execute(
                              "SELECT 1 FROM tramos WHERE fuente=? AND relectura=?", (f, r)).fetchone() else ""
                             for clave, a, r in (("falta", "leido_", 0), ("relee", "releido_", 1))}}
-                        for f, (n, _) in FUENTES.items()]}
+                        for f, (n, _) in FUENTES.items()]})
+
+
+def buscar_contactos(minutos):
+    """Contacto de las empresas que ganan algo de lo tuyo."""
+    cfg = leer_config()
+    with closing(abrir()) as db:
+        resueltas = [x for x in listado(db, cfg) if x["fase"] == "adjudicada"
+                     and (x["nivel"] in ("alta", "media") or x["marca"] == "guardada")]
+    return contactos.actualizar(resueltas, minutos)
 
 
 def publicar(carpeta):
@@ -1087,6 +1099,8 @@ def main():
     p.add_argument("fichero")
     p = sub.add_parser("publicar", help="crea la versión web del panel")
     p.add_argument("carpeta")
+    p = sub.add_parser("contactos", help="busca web, correo y teléfono de las empresas que ganan")
+    p.add_argument("--minutos", type=float, default=20)
     sub.add_parser("correo", help="envía por correo las que no se han avisado")
     sub.add_parser("programar", help="enseña cómo lanzarlo cada mañana")
     o = a.parse_args()
@@ -1103,6 +1117,8 @@ def main():
             raise SystemExit(1)
     elif o.orden == "publicar":
         publicar(o.carpeta)
+    elif o.orden == "contactos":
+        buscar_contactos(o.minutos)
     elif o.orden == "correo":
         with closing(abrir()) as db:
             enviar_correo(leer_config(), db)

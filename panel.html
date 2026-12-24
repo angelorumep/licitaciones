@@ -66,13 +66,22 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .balance p:last-child:not(:first-child) { color: var(--suave); }
 .balance button { padding: 0; border: 0; background: none; text-align: left; text-decoration: underline; text-decoration-color: var(--raya); text-underline-offset: 3px; cursor: pointer; }
 .resultados { margin-top: 10px; border-left: 3px solid var(--raya); padding-left: 14px; }
-.resultados ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.resultados ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.resultados li + li { padding-top: 12px; border-top: 1px solid var(--raya); }
 .resultados p { margin: 0; font-size: 15px; color: var(--suave); }
-.resultados .lote { font-size: 14px; overflow-wrap: anywhere; }
-.resultados .gana { display: flex; flex-wrap: wrap; gap: 0 14px; align-items: baseline; font-size: 16px; color: var(--tinta); }
-.resultados .gana span { color: var(--suave); font-size: 15px; margin-right: -6px; }
-.resultados .gana strong { font-weight: 600; overflow-wrap: anywhere; }
-.resultados .gana b { font: 700 19px/1.4 var(--dato); }
+.resultados .lote { margin-bottom: 4px; color: var(--tinta); overflow-wrap: anywhere; }
+.cifras { display: grid; grid-template-columns: 112px 112px minmax(0, 1fr); gap: 0 18px; margin: 0; }
+.cifras dt { font-size: 14px; color: var(--suave); }
+.cifras dd { margin: 0; font: 700 18px/1.4 var(--dato); }
+.cifras dd small { display: block; font: 400 14px/1.4 var(--texto); color: var(--suave); }
+.cifras .gana { font: 16px/1.5 var(--texto); }
+.cifras .gana strong { font-weight: 600; margin-right: 12px; overflow-wrap: anywhere; }
+.cifras .gana b { font: 700 18px/1.4 var(--dato); }
+.cifras .gana span { font-size: 15px; color: var(--suave); }
+.contacto { display: flex; flex-wrap: wrap; gap: 0 18px; }
+.contacto a { color: var(--tinta); text-decoration-color: var(--raya); text-underline-offset: 3px; overflow-wrap: anywhere; }
+.contacto a:hover { text-decoration-color: currentColor; }
+.cifras + p { margin-top: 5px; }
 .resultados > button { margin-top: 8px; padding: 4px 0; border: 0; background: none; color: var(--suave); font-size: 15px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .barra { display: flex; flex-wrap: wrap; gap: 0 22px; margin-top: 4px; border-bottom: 1px solid var(--raya); }
 .barra button { padding: 8px 0 10px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--suave); cursor: pointer; }
@@ -174,6 +183,9 @@ dialog .botones output { margin-right: auto; color: var(--urge); font-size: 15px
   .plazo b.letra { font-size: 13px; }
   .plazo b.medio { font-size: 20px; }
   .filtros .rango { flex: 1 1 100%; }
+  .cifras { grid-template-columns: 1fr 1fr; gap: 6px 14px; }
+  .cifras > :last-child { grid-column: 1 / -1; }
+  .contacto a { padding-block: 5px; }
   .rango label { flex: 1 1 auto; }
   .rango input[type=text] { flex: 1 1 60px; width: 60px; }
   .lado { grid-column: 2; text-align: left; margin-top: 6px; }
@@ -276,7 +288,7 @@ const VISTAS = [
   ["descartadas", "Quitadas", x => x.marca === "descartada"],
 ];
 const FASES = { cerrada: "Plazo cerrado", anulada: "Anulada", previa: "Anuncio previo" };
-const SIN_GANADOR = { desierta: "Desierta, nadie se la lleva", desistimiento: "El organismo desistió del contrato", renuncia: "El organismo renunció al contrato" };
+const SIN_GANADOR = { desierta: "Nadie, quedó desierta", desistimiento: "Nadie, el organismo desistió", renuncia: "Nadie, el organismo renunció" };
 
 /* ---------- utilidades ---------- */
 function el(tag, props = {}, ...hijos) {
@@ -488,7 +500,7 @@ function pintarPie(s) {
 }
 const esNueva = x => datos.ultima !== datos.primera && x.visto === datos.ultima;
 const rebaja = (x, r) => {
-  const base = r.lote && x.lotes.length ? x.lotes.find(l => l.n === r.lote)?.importe : x.resultados.length === 1 ? x.importe : null;
+  const base = x.resultados.length > 1 && !r.lote ? null : salida(x, r);
   const n = base && r.importe ? (1 - r.importe / base) * 100 : null;
   return n != null && n >= 0 && n < 90 ? n : null;
 };
@@ -498,21 +510,47 @@ function cajaEmpresas(x) {
   const a = Math.min(...n), z = Math.max(...n);
   return el("div", { class: "plazo" }, el("b", { class: a === z ? "" : "medio" }, a === z ? String(a) : `${a} a ${z}`), z === 1 ? "empresa" : "empresas");
 }
-/* Quién se ha presentado, con qué precio y quién se la lleva */
+/* Web, correo y teléfono de la ganadora. Los de autónomos no se publican: esta página la puede ver cualquiera. */
+function contacto(g, x) {
+  const c = datos.contactos?.[g], fuera = { target: "_blank", rel: "noopener noreferrer" }, ficha = segura(x.url);
+  if (!c) return "";
+  if (c.persona) return el("p", { class: "contacto" }, el("span", {}, "Autónomo. ", ficha ? el("a", { href: ficha, ...fuera }, "Contacto en la ficha oficial") : ""));
+  const web = segura(c.web);
+  return el("p", { class: "contacto" },
+    web ? el("a", { href: web, ...fuera }, new URL(web).hostname.replace(/^www\./, "")) : "",
+    c.correo ? el("a", { href: "mailto:" + c.correo }, c.correo) : "",
+    c.telefono ? el("a", { href: "tel:+34" + c.telefono.replace(/\D/g, "") }, c.telefono) : "",
+    web ? "" : el("a", { href: "https://www.google.com/search?q=" + encodeURIComponent(`"${g}" contacto`), ...fuera }, c.correo || c.telefono ? "Buscar su web" : "Buscar su contacto"));
+}
+/* Las demás empresas que se presentaron, donde el portal lo publica */
+function otras(x, r) {
+  const igual = t => plano(t).replace(/[^a-z0-9]/g, ""), ganan = new Set(r.ganadores.map(igual)), num = t => (String(t).match(/\d+/) || [""])[0].replace(/^0+/, "");
+  const lista = (x.presentadas || []).filter(([, l]) => x.resultados.length < 2 || (l && num(l) === num(r.lote))).filter(([n]) => !ganan.has(igual(n)));
+  if (r.ganadores.length && !(x.presentadas || []).some(([n]) => ganan.has(igual(n)))) return []; // sin la ganadora no es fiable
+  const nombres = [...new Set(lista.map(p => p[0]).filter(Boolean))], sueltos = lista.filter(p => !p[0]).length;
+  return [...nombres, ...(sueltos ? [sueltos === 1 ? "un autónomo" : `${sueltos} autónomos`] : [])];
+}
+const enumerar = l => l.length > 1 ? `${l.slice(0, -1).join(", ")} y ${l.at(-1)}` : l.join("");
+/* Por cuánto sale cada lote, cuántas empresas se presentan y quién se lo lleva */
+const salida = (x, r) => x.lotes.length > 1 ? x.lotes.find(l => l.n === r.lote)?.importe : x.importe;
 function resultados(x, todos) {
   const lista = todos ? x.resultados : x.resultados.slice(0, 3), varios = x.resultados.length > 1;
   const euro = n => new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR", maximumFractionDigits: n < 1000 ? 2 : 0 }).format(n);
   return el("div", { class: "resultados" }, el("ul", {}, lista.map(r => {
-    const lote = varios && r.lote ? x.lotes.find(l => l.n === r.lote) : null, baja = rebaja(x, r);
-    const frases = [
-      r.empresas == null ? "Número de empresas: sin dato." : r.empresas === 0 ? "No se presentó nadie." : r.empresas === 1 ? "Solo se presentó una empresa." : `Se presentaron ${r.empresas} empresas.`,
-      r.menor && r.mayor && r.empresas > 1 ? r.menor === r.mayor ? `Todas ofertaron ${euro(r.menor)}.` : `Ofertas de ${euro(r.menor)} a ${euro(r.mayor)}.` : "",
-      baja >= .1 ? `Ganó con un ${baja.toLocaleString("es-ES", { maximumFractionDigits: 1 })} % menos que el presupuesto.` : "",
-    ];
+    const lote = r.lote ? x.lotes.find(l => l.n === r.lote) : null, baja = rebaja(x, r), sale = salida(x, r), mas = otras(x, r);
+    const par = (t, ...v) => el("div", {}, el("dt", {}, t), v);
     return el("li", {},
       varios && r.lote ? el("p", { class: "lote" }, `Lote ${r.lote}`, lote?.nombre ? [": ", resaltar(lote.nombre, x)] : "") : "",
-      el("p", { class: "gana" }, r.ganadores.length ? el("span", {}, "Gana") : "", el("strong", {}, r.ganadores.length ? r.ganadores.join(", ") : SIN_GANADOR[r.tipo] || "Sin ganador publicado"), r.ganadores.length && r.importe ? el("b", {}, euro(r.importe)) : ""),
-      el("p", {}, frases.filter(Boolean).join(" ")));
+      el("dl", { class: "cifras" },
+        par(varios && r.lote ? "El lote sale por" : "Sale por", el("dd", {}, sale ? euro(sale) : el("small", {}, "Sin dato"))),
+        par("Se presentan", el("dd", {}, r.empresas == null ? el("small", {}, "Sin dato") : r.empresas === 0 ? "Nadie" : plural(r.empresas, "empresa", "empresas"))),
+        par(r.ganadores.length > 1 ? "Se lo llevan" : "Se lo lleva",
+          (r.ganadores.length ? r.ganadores : [""]).map((g, i) => [
+            el("dd", { class: "gana" }, el("strong", {}, g || SIN_GANADOR[r.tipo] || "Sin ganador publicado"), " ",
+              g && !i && r.importe ? [el("b", {}, euro(r.importe)), baja >= .1 ? el("span", {}, ` ${baja.toLocaleString("es-ES", { maximumFractionDigits: 1 })} % menos`) : ""] : ""),
+            g ? el("dd", { class: "gana" }, contacto(g, x)) : ""]))),
+      r.menor && r.mayor && r.empresas > 1 ? el("p", {}, r.menor === r.mayor ? `Todas ofertaron ${euro(r.menor)}.` : `Ofertas de ${euro(r.menor)} a ${euro(r.mayor)}.`) : "",
+      mas.length ? el("p", {}, `También se ${mas.length === 1 && !/^\d/.test(mas[0]) ? "presentó" : "presentaron"} ${enumerar(todos || mas.length < 7 ? mas : [...mas.slice(0, 5), `${mas.length - 5} más`]).replace(/\.$/, "")}.`) : "");
   })), x.resultados.length > lista.length ? el("button", { type: "button", onclick: () => { abiertos.add(x.id); refrescar(x); } }, `Ver los ${x.resultados.length} lotes`) : "");
 }
 function cajaPlazo(x) {
@@ -609,8 +647,8 @@ function csv() {
   const celda = v => { let t = String(v ?? ""); if (/^[=+\-@\t]/.test(t)) t = "'" + t; return `"${t.replaceAll('"', '""')}"`; };
   const euro = n => n ? String(n).replace(".", ",") : "";
   const filas = ver.vista === "resoluciones"
-    ? [["Resuelta", "Título", "Convoca", "Provincia", "Presupuesto sin IVA", "Lote", "Ganador", "Precio", "% de baja", "Empresas presentadas", "Oferta más baja", "Oferta más alta", "Por qué", "Expediente", "Enlace"],
-      ...seleccion().flatMap(x => x.resultados.map(r => [x.resuelto, x.titulo, x.convoca, zona(x), euro((x.resultados.length > 1 && x.lotes.find(l => l.n === r.lote)?.importe) || x.importe), x.resultados.length > 1 ? r.lote : "", r.ganadores.join("; ") || SIN_GANADOR[r.tipo] || "", euro(r.importe), rebaja(x, r) == null ? "" : rebaja(x, r).toFixed(1).replace(".", ","), r.empresas ?? "", euro(r.menor), euro(r.mayor), porqueTexto(x), x.expediente, x.url]))]
+    ? [["Resuelta", "Título", "Convoca", "Provincia", "Presupuesto sin IVA", "Lote", "Ganador", "Precio", "% de baja", "Web", "Correo", "Teléfono", "Empresas presentadas", "Oferta más baja", "Oferta más alta", "También se presentaron", "Por qué", "Expediente", "Enlace"],
+      ...seleccion().flatMap(x => x.resultados.map(r => [x.resuelto, x.titulo, x.convoca, zona(x), euro(salida(x, r)), x.resultados.length > 1 ? r.lote : "", r.ganadores.join("; ") || SIN_GANADOR[r.tipo] || "", euro(r.importe), rebaja(x, r) == null ? "" : rebaja(x, r).toFixed(1).replace(".", ","), ...["web", "correo", "telefono"].map(k => r.ganadores.map(g => datos.contactos?.[g]?.[k]).filter(Boolean).join("; ")), r.empresas ?? "", euro(r.menor), euro(r.mayor), otras(x, r).join("; "), porqueTexto(x), x.expediente, x.url]))]
     : [["Relevancia", "Publicada", "Fecha límite", "Título", "Convoca", "Órgano que contrata", "Provincia", "Presupuesto sin IVA", "Estado", "Expediente", "Por qué", "Adjudicatario", "Nota", "Enlace"],
     ...seleccion().map(x => [x.nivel, x.publicado, x.limite.replace("T", " "), x.titulo, x.convoca, x.organo, zona(x), x.importe ? String(x.importe).replace(".", ",") : "", x.fase, x.expediente, porqueTexto(x), x.ganadores.map(g => g.nombre).join("; "), x.nota, x.url])];
   const u = URL.createObjectURL(new Blob(["\ufeff" + filas.map(f => f.map(celda).join(";")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
