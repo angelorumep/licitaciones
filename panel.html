@@ -81,7 +81,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 .filtros { display: flex; flex-wrap: wrap; gap: 10px; margin-block: 16px 12px; }
 .filtros input, .filtros select { min-height: 40px; padding: 6px 12px; background: var(--papel); border: 1px solid var(--raya); border-radius: 4px; }
-.filtros input[type=search] { flex: 1 1 260px; }
+.filtros input[type=search] { flex: 1 1 160px; min-width: 160px; }
+.filtros .rango { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; background: var(--papel); border: 1px solid var(--raya); border-radius: 4px; }
+.rango label { display: flex; align-items: center; gap: 8px; color: var(--suave); }
+.rango input[type=text] { width: 96px; min-height: 30px; padding: 2px 4px; border: 0; border-bottom: 1px solid var(--suave); border-radius: 0; background: none; color: var(--tinta); text-align: right; }
 .provincias { display: flex; flex-wrap: wrap; gap: 6px; }
 .provincias button { min-height: 32px; padding: 3px 11px; border: 1px solid var(--raya); border-radius: 16px; background: none; font-size: 15px; cursor: pointer; }
 .provincias button[aria-pressed=true] { background: var(--tinta); border-color: var(--tinta); color: var(--papel); }
@@ -108,10 +111,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .datos dd { margin: 0; overflow-wrap: anywhere; }
 .datos .limite dd { font-weight: 600; }
 .datos .urge dd { color: var(--urge); }
-.porque { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 9px 0 0; padding: 0; list-style: none; font-size: 14px; }
-.porque li { padding: 1px 8px; border: 1px solid var(--raya); border-radius: 3px; }
-.porque .palabra { background: light-dark(#edf2f6, #1e3349); }
-.porque .nueva { background: var(--tinta); border-color: var(--tinta); color: var(--papel); }
+/* La palabra que ha hecho aparecer la licitación va subrayada con el mismo color en el título y en la explicación */
+mark { background: light-dark(#ffe58f, #6b5410); color: inherit; border-radius: 2px; }
+.porque { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 7px; margin: 11px 0 0; font-size: 15px; color: var(--suave); }
+.porque mark, .porque .categoria { padding: 0 7px; border: 1px solid transparent; border-radius: 3px; color: var(--tinta); }
+.porque .categoria { border-color: light-dark(#9db0c1, #4a647d); }
+.nueva { margin-right: 8px; padding: 1px 7px; border-radius: 3px; background: var(--tinta); color: var(--papel); font-size: 14px; font-weight: 400; }
 .cambio { margin: 8px 0 0; color: var(--urge); font-size: 15px; }
 .lado { text-align: right; font-size: 15px; color: var(--suave); }
 .lado b { display: block; font: 700 21px/1.3 var(--dato); color: var(--tinta); }
@@ -168,6 +173,9 @@ dialog .botones output { margin-right: auto; color: var(--urge); font-size: 15px
   .plazo b { font-size: 32px; }
   .plazo b.letra { font-size: 13px; }
   .plazo b.medio { font-size: 20px; }
+  .filtros .rango { flex: 1 1 100%; }
+  .rango label { flex: 1 1 auto; }
+  .rango input[type=text] { flex: 1 1 60px; width: 60px; }
   .lado { grid-column: 2; text-align: left; margin-top: 6px; }
   .lado b { display: inline; margin-right: 8px; }
   .detalle dl { grid-template-columns: 1fr; gap: 0; }
@@ -200,18 +208,17 @@ dialog .botones output { margin-right: auto; color: var(--urge); font-size: 15px
 
   <div class="balance" id="balance" hidden></div>
   <div class="filtros">
-    <input type="search" id="texto" placeholder="Buscar por título, organismo o expediente" aria-label="Buscar">
+    <input type="search" id="texto" placeholder="Título u organismo" aria-label="Buscar por título, organismo, empresa o expediente">
     <select id="nivel" aria-label="Relevancia">
       <option value="am">Relevancia alta y media</option>
       <option value="a">Solo relevancia alta</option>
       <option value="amb">Todas, también la baja</option>
     </select>
-    <select id="importe" aria-label="Importe">
-      <option value="0">Cualquier importe</option>
-      <option value="15000">Desde 15.000 €</option>
-      <option value="50000">Desde 50.000 €</option>
-      <option value="100000">Desde 100.000 €</option>
-    </select>
+    <div class="rango" role="group" aria-label="Presupuesto sin IVA, en euros">
+      <label>Presupuesto de <input type="text" id="desde" inputmode="numeric" autocomplete="off" list="importes" placeholder="0" aria-label="Presupuesto mínimo en euros"></label>
+      <label>a <input type="text" id="hasta" inputmode="numeric" autocomplete="off" list="importes" placeholder="sin tope" aria-label="Presupuesto máximo en euros"> €</label>
+      <datalist id="importes"><option value="5.000"><option value="15.000"><option value="30.000"><option value="60.000"><option value="100.000"><option value="250.000"></datalist>
+    </div>
     <select id="orden" aria-label="Orden">
       <option value="plazo">Primero lo que antes cierra</option>
       <option value="nuevas">Primero lo último publicado</option>
@@ -220,7 +227,7 @@ dialog .botones output { margin-right: auto; color: var(--urge); font-size: 15px
     </select>
   </div>
   <div class="provincias" id="provincias" role="group" aria-label="Provincias"></div>
-  <div class="recuento"><span id="recuento" role="status"></span><button id="quitar" hidden>Quitar filtros</button><button class="csv" id="csv">Descargar para Excel</button></div>
+  <div class="recuento"><span id="recuento" role="status"></span><button id="sin-importe" hidden></button><button id="quitar" hidden>Quitar filtros</button><button class="csv" id="csv">Descargar para Excel</button></div>
   <ol class="lista" id="lista"></ol>
   <div class="vacio" id="vacio" hidden></div>
   <button class="boton mas" id="mas" hidden>Ver más</button>
@@ -256,7 +263,7 @@ const RAIZ = document.documentElement.dataset, ES_WEB = "web" in RAIZ, REPO = RA
 const GRUPOS = ["fuertes", "normales", "debiles", "ignorar"];
 const DIAS = 42, TANDA = 100;
 let datos = { licitaciones: [], config: { provincias: [], palabras: {}, materias: [] }, nombres: {}, todas: [], ultima: "" };
-const ver = { vista: "abiertas", texto: "", nivel: "am", importe: 0, orden: "plazo", provincias: new Set(), dia: "", limite: TANDA };
+const ver = { vista: "abiertas", texto: "", nivel: "am", desde: 0, hasta: 0, sinImporte: false, orden: "plazo", provincias: new Set(), dia: "", limite: TANDA };
 const abiertos = new Set();
 
 const RESUELTAS = ["adjudicada", "desierta"];
@@ -311,9 +318,13 @@ async function api(ruta, cuerpo) {
 
 /* ---------- filtrado ---------- */
 const enProvincia = (x, p) => x.zona.some(z => z === p || (z.length === 4 && p.startsWith(z)));
+function enRango(x) {
+  const [a, z] = ver.hasta && ver.desde > ver.hasta ? [ver.hasta, ver.desde] : [ver.desde, ver.hasta || Infinity];
+  return !(ver.desde || ver.hasta) || (x.importe ? x.importe >= a && x.importe <= z : ver.sinImporte);
+}
 function pasa(x, salvo = "") {
   if (ver.vista !== "guardadas" && ver.vista !== "descartadas" && !ver.nivel.includes((x.nivel || "baja")[0])) return false;
-  if (ver.importe && !(x.importe >= ver.importe)) return false;
+  if (salvo !== "importe" && !enRango(x)) return false;
   if (salvo !== "provincia" && ver.provincias.size && ![...ver.provincias].some(p => enProvincia(x, p))) return false;
   if (salvo !== "dia" && ver.dia && x.limite.slice(0, 10) !== ver.dia) return false;
   if (ver.texto) {
@@ -334,6 +345,56 @@ function seleccion() {
   const orden = ver.orden !== "plazo" ? ver.orden : ver.vista === "resoluciones" ? "resueltas" : ver.vista === "cerradas" ? "nuevas" : "plazo";
   return datos.licitaciones.filter(x => de(x) && pasa(x)).sort(ORDEN[orden]);
 }
+
+/* ---------- por qué aparece ---------- */
+// Se compara igual que en el programa (sin acentos ni signos), pero recordando de qué letra sale cada una para poder señalarla.
+const patron = expresion => {
+  const t = expresion.trim().split(/\s+/).map(p => [plano(p).replace(/[^a-z0-9]/g, ""), p.endsWith("*")]).filter(p => p[0]);
+  return t.length ? new RegExp(`\\b${t.map(([p, libre]) => p + (libre ? "[a-z0-9]*" : "(?:s|es)?")).join(" ")}\\b`, "g") : null;
+};
+function buscarEn(texto, palabras) {
+  let t = ""; const de = [], tramos = [];
+  for (let i = 0; i < texto.length; i++) for (const c of plano(texto[i])) {
+    if (/[a-z0-9]/.test(c)) { t += c; de.push(i); } else if (!t.endsWith(" ")) { t += " "; de.push(i); }
+  }
+  datos.noCuentan ??= (datos.config.palabras.ignorar || []).map(patron).filter(Boolean);
+  for (const p of datos.noCuentan) t = t.replace(p, m => "|".repeat(m.length));
+  for (const p of palabras) for (const m of t.matchAll(new RegExp(`\\b${p}\\b`, "g"))) {
+    let fin = de[m.index + m[0].length - 1] + 1;
+    while (/\p{M}/u.test(texto[fin] || "")) fin++;
+    tramos.push([de[m.index], fin, p]);
+  }
+  return tramos.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+}
+const palabrasDe = x => x.motivos.filter(m => m[0] === "palabra").map(m => m[1]);
+function resaltar(texto, x) {
+  const trozos = []; let i = 0;
+  for (const [a, z] of buscarEn(texto, palabrasDe(x))) if (a >= i) { trozos.push(texto.slice(i, a), el("mark", {}, texto.slice(a, z))); i = z; }
+  return [...trozos, texto.slice(i)];
+}
+/* Cada palabra tal como está escrita en el anuncio y, si solo sale en un lote, en cuál */
+function razones(x) {
+  if (x._r) return x._r;
+  const palabras = palabrasDe(x).map(p => {
+    for (const [texto, lote] of [[x.titulo, ""], ...x.lotes.map(l => [l.nombre || "", l.n])]) {
+      const t = buscarEn(texto, [p])[0];
+      if (t) return [texto.slice(t[0], t[1]).toLowerCase(), lote];
+    }
+    return [p, ""];
+  });
+  return x._r = { palabras, categorias: x.motivos.filter(m => m[0] === "materia").map(m => m[1]) };
+}
+function porque(x) {
+  const { palabras, categorias } = razones(x);
+  if (!palabras.length && !categorias.length) return "";
+  const cat = categorias.length > 1 ? "por sus categorías" : "por su categoría";
+  return el("p", { class: "porque" },
+    el("span", {}, palabras.length ? "Aparece por" : `Aparece ${cat}`), " ",
+    palabras.map(([p, lote]) => [el("mark", {}, p), " ", lote ? el("span", {}, `(lote ${lote})`) : "", " "]),
+    palabras.length && categorias.length ? [el("span", {}, `y ${cat}`), " "] : "",
+    categorias.map(n => [el("span", { class: "categoria" }, n), " "]));
+}
+const porqueTexto = x => { const r = razones(x); return [...r.palabras.map(p => p[0]), ...r.categorias].join(", "); };
 
 /* ---------- pintado ---------- */
 function pintar() {
@@ -408,7 +469,11 @@ function pintarBalance(s) {
 function pintarPie(s) {
   pintarBalance(s);
   $("recuento").textContent = plural(s.length, "licitación", "licitaciones") + (ver.dia ? ` que ${s.length === 1 ? "cierra" : "cierran"} el ${fecha(ver.dia + "T12:00", { day: "numeric", month: "long" })}` : "");
-  $("quitar").hidden = !(ver.dia || ver.texto || ver.importe || ver.provincias.size || ver.nivel !== "am");
+  // Hay organismos que no publican el importe: que no desaparezcan sin decirlo
+  const ocultas = ver.desde || ver.hasta ? datos.licitaciones.filter(x => !x.importe && VISTAS.find(v => v[0] === ver.vista)[2](x) && pasa(x, "importe")).length : 0;
+  $("sin-importe").hidden = !ocultas;
+  $("sin-importe").textContent = ver.sinImporte ? `Ocultar ${ocultas === 1 ? "la que no publica" : `las ${ocultas} que no publican`} el importe` : `Ver también ${ocultas === 1 ? "una que no publica" : `${ocultas} que no publican`} el importe`;
+  $("quitar").hidden = !(ver.dia || ver.texto || ver.desde || ver.hasta || ver.provincias.size || ver.nivel !== "am");
   $("csv").hidden = !s.length;
   $("mas").hidden = s.length <= ver.limite;
   $("vacio").hidden = s.length > 0;
@@ -445,7 +510,7 @@ function resultados(x, todos) {
       baja >= .1 ? `Ganó con un ${baja.toLocaleString("es-ES", { maximumFractionDigits: 1 })} % menos que el presupuesto.` : "",
     ];
     return el("li", {},
-      varios && r.lote ? el("p", { class: "lote" }, `Lote ${r.lote}${lote?.nombre ? `: ${lote.nombre}` : ""}`) : "",
+      varios && r.lote ? el("p", { class: "lote" }, `Lote ${r.lote}`, lote?.nombre ? [": ", resaltar(lote.nombre, x)] : "") : "",
       el("p", { class: "gana" }, r.ganadores.length ? el("span", {}, "Gana") : "", el("strong", {}, r.ganadores.length ? r.ganadores.join(", ") : SIN_GANADOR[r.tipo] || "Sin ganador publicado"), r.ganadores.length && r.importe ? el("b", {}, euro(r.importe)) : ""),
       el("p", {}, frases.filter(Boolean).join(" ")));
   })), x.resultados.length > lista.length ? el("button", { type: "button", onclick: () => { abiertos.add(x.id); refrescar(x); } }, `Ver los ${x.resultados.length} lotes`) : "");
@@ -501,11 +566,11 @@ function fila(x) {
   return el("li", { class: "fila " + (x.nivel || "baja"), "data-id": x.id },
     cajaPlazo(x),
     el("div", {},
-      el("h2", {}, url ? el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, x.titulo) : x.titulo),
+      el("h2", {}, esNueva(x) ? [el("span", { class: "nueva" }, "Nueva"), " "] : "", url ? el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, resaltar(x.titulo, x)) : resaltar(x.titulo, x)),
       RESUELTAS.includes(x.fase) ? resultados(x, abierto) : "",
       claves(x),
       x.cambio && x.fase === "abierta" ? el("p", { class: "cambio" }, x.cambio) : "",
-      el("ul", { class: "porque", "aria-label": "Por qué aparece" }, esNueva(x) ? el("li", { class: "nueva" }, "Nueva") : "", x.motivos.map(([t, n]) => el("li", { class: t }, n)))),
+      porque(x)),
     el("div", { class: "lado" }, el("b", {}, euros(x.importe) || "Sin importe"), RESUELTAS.includes(x.fase) ? el("div", {}, "de presupuesto") : "", zona(x), x.fuera ? el("div", {}, "Se ejecuta fuera") : ""),
     el("div", { class: "pie" },
       quitada
@@ -530,7 +595,7 @@ function detalle(x) {
       par("Expediente", x.expediente), par("Tipo", x.tipo),
       par("Presupuesto sin IVA", euros(x.importe)), par("Valor estimado", x.valor && x.valor !== x.importe ? euros(x.valor) : ""),
       par("Códigos CPV", x.cpv.join(", ")), par("Lugar de ejecución", x.nuts.join(", ")),
-      x.lotes.length ? par("Lotes", el("ol", {}, x.lotes.map(l => el("li", {}, (l.nombre || "Sin nombre") + (l.importe ? `, ${euros(l.importe)}` : ""))))) : ""),
+      x.lotes.length ? par("Lotes", el("ol", {}, x.lotes.map(l => el("li", {}, l.nombre ? resaltar(l.nombre, x) : "Sin nombre", l.importe ? `, ${euros(l.importe)}` : "")))) : ""),
     el("label", {}, "Tu nota", nota));
 }
 function avisar(texto, mal = false, avance) {
@@ -544,10 +609,10 @@ function csv() {
   const celda = v => { let t = String(v ?? ""); if (/^[=+\-@\t]/.test(t)) t = "'" + t; return `"${t.replaceAll('"', '""')}"`; };
   const euro = n => n ? String(n).replace(".", ",") : "";
   const filas = ver.vista === "resoluciones"
-    ? [["Resuelta", "Título", "Convoca", "Provincia", "Presupuesto sin IVA", "Lote", "Ganador", "Precio", "% de baja", "Empresas presentadas", "Oferta más baja", "Oferta más alta", "Expediente", "Enlace"],
-      ...seleccion().flatMap(x => x.resultados.map(r => [x.resuelto, x.titulo, x.convoca, zona(x), euro((x.resultados.length > 1 && x.lotes.find(l => l.n === r.lote)?.importe) || x.importe), x.resultados.length > 1 ? r.lote : "", r.ganadores.join("; ") || SIN_GANADOR[r.tipo] || "", euro(r.importe), rebaja(x, r) == null ? "" : rebaja(x, r).toFixed(1).replace(".", ","), r.empresas ?? "", euro(r.menor), euro(r.mayor), x.expediente, x.url]))]
+    ? [["Resuelta", "Título", "Convoca", "Provincia", "Presupuesto sin IVA", "Lote", "Ganador", "Precio", "% de baja", "Empresas presentadas", "Oferta más baja", "Oferta más alta", "Por qué", "Expediente", "Enlace"],
+      ...seleccion().flatMap(x => x.resultados.map(r => [x.resuelto, x.titulo, x.convoca, zona(x), euro((x.resultados.length > 1 && x.lotes.find(l => l.n === r.lote)?.importe) || x.importe), x.resultados.length > 1 ? r.lote : "", r.ganadores.join("; ") || SIN_GANADOR[r.tipo] || "", euro(r.importe), rebaja(x, r) == null ? "" : rebaja(x, r).toFixed(1).replace(".", ","), r.empresas ?? "", euro(r.menor), euro(r.mayor), porqueTexto(x), x.expediente, x.url]))]
     : [["Relevancia", "Publicada", "Fecha límite", "Título", "Convoca", "Órgano que contrata", "Provincia", "Presupuesto sin IVA", "Estado", "Expediente", "Por qué", "Adjudicatario", "Nota", "Enlace"],
-    ...seleccion().map(x => [x.nivel, x.publicado, x.limite.replace("T", " "), x.titulo, x.convoca, x.organo, zona(x), x.importe ? String(x.importe).replace(".", ",") : "", x.fase, x.expediente, x.motivos.map(m => m[1]).join(", "), x.ganadores.map(g => g.nombre).join("; "), x.nota, x.url])];
+    ...seleccion().map(x => [x.nivel, x.publicado, x.limite.replace("T", " "), x.titulo, x.convoca, x.organo, zona(x), x.importe ? String(x.importe).replace(".", ",") : "", x.fase, x.expediente, porqueTexto(x), x.ganadores.map(g => g.nombre).join("; "), x.nota, x.url])];
   const u = URL.createObjectURL(new Blob(["\ufeff" + filas.map(f => f.map(celda).join(";")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
   el("a", { href: u, download: `licitaciones ${iso(new Date())}.csv` }).click();
   setTimeout(() => URL.revokeObjectURL(u), 5000);
@@ -637,11 +702,20 @@ $("abrir-filtros").onclick = abrirFiltros;
 $("csv").onclick = csv;
 $("mas").onclick = () => { ver.limite += TANDA; pintarLista(); };
 $("quitar").onclick = () => {
-  Object.assign(ver, { texto: "", nivel: "am", importe: 0, dia: "", limite: TANDA }); ver.provincias.clear();
-  $("texto").value = ""; $("nivel").value = "am"; $("importe").value = "0"; pintar();
+  Object.assign(ver, { texto: "", nivel: "am", desde: 0, hasta: 0, sinImporte: false, dia: "", limite: TANDA }); ver.provincias.clear();
+  $("texto").value = ""; $("nivel").value = "am"; $("desde").value = $("hasta").value = ""; pintar();
 };
 $("texto").oninput = e => { ver.texto = e.target.value.trim(); ver.limite = TANDA; pintarMedidor(); pintarProvincias(); pintarLista(); };
-for (const k of ["nivel", "importe", "orden"]) $(k).onchange = e => { ver[k] = k === "importe" ? Number(e.target.value) : e.target.value; ver.limite = TANDA; pintar(); };
+for (const k of ["nivel", "orden"]) $(k).onchange = e => { ver[k] = e.target.value; ver.limite = TANDA; pintar(); };
+// Vale 15000, 15.000 o 15.000,50 €. Se espera a que termines de escribir para no filtrar con media cifra.
+const cantidad = t => Number(t.replace(/[.,]\d{1,2}(?=\D*$)/, "").replace(/\D/g, "")) || 0;
+let esperaImporte;
+for (const k of ["desde", "hasta"]) {
+  const aplicar = () => { clearTimeout(esperaImporte); const n = cantidad($(k).value); if (n !== ver[k]) { ver[k] = n; ver.limite = TANDA; pintar(); } };
+  $(k).oninput = () => { clearTimeout(esperaImporte); esperaImporte = setTimeout(aplicar, 500); };
+  $(k).onchange = () => { aplicar(); $(k).value = ver[k] ? ver[k].toLocaleString("es-ES", { useGrouping: "always" }) : ""; };
+}
+$("sin-importe").onclick = () => { ver.sinImporte = !ver.sinImporte; ver.limite = TANDA; pintar(); };
 if (ES_WEB) {
   for (const id of ["buscar", "abrir-filtros"]) $(id).hidden = !REPO;
   $("buscar").onclick = () => window.open(`${REPO}/actions/workflows/buscar.yml`, "_blank", "noopener");

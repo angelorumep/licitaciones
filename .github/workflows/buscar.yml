@@ -16,8 +16,9 @@ permissions:
   pages: write
   id-token: write
 
+# Los cambios del panel o de los filtros se publican sin esperar a que acabe una búsqueda larga.
 concurrency:
-  group: buscar
+  group: buscar${{ github.event_name == 'push' && '-panel' || '' }}
 
 env:
   TZ: Europe/Madrid
@@ -46,7 +47,9 @@ jobs:
         run: python3 -u licitaciones.py actualizar --minutos "${{ inputs.minutos || 60 }}"
 
       - name: Crear el panel
-        run: python3 licitaciones.py publicar web
+        run: |
+          git pull --quiet --ff-only || true # por si el panel ha cambiado mientras buscaba
+          python3 licitaciones.py publicar web
 
       - uses: actions/upload-pages-artifact@v5
         with:
@@ -57,6 +60,7 @@ jobs:
         uses: actions/deploy-pages@v5
 
       - name: Avisar por correo
+        if: ${{ github.event_name != 'push' || steps.base.outputs.cache-matched-key == '' }}
         env:
           CORREO_USUARIO: ${{ secrets.CORREO_USUARIO }}
           CORREO_CLAVE: ${{ secrets.CORREO_CLAVE }}
@@ -67,7 +71,7 @@ jobs:
 
       # Va después del correo para recordar cuáles se han avisado ya.
       - name: Guardar lo leído
-        if: ${{ always() }}
+        if: ${{ always() && (github.event_name != 'push' || steps.base.outputs.cache-matched-key == '') }}
         uses: actions/cache/save@v6
         with:
           path: licitaciones.db
