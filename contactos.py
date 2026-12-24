@@ -1,10 +1,11 @@
 """
 Contacto (web, correo y teléfono) de las empresas que ganan licitaciones.
 
-Los datos abiertos solo traen el nombre de la ganadora. El contacto sale de dos sitios:
+Los datos abiertos solo traen el nombre de la ganadora y, en Euskadi, ni siquiera el
+presupuesto de cada lote. Lo que falta sale de dos sitios:
 
 1. La ficha de cada licitación en el portal de Euskadi, que publica el correo y el
-   teléfono de las empresas que se presentan.
+   teléfono de las empresas que se presentan y el detalle de cada lote.
 2. La web de la propia empresa. Se prueba con las direcciones que encajan con su nombre
    y solo se da por buena si en ella aparece su razón social completa.
 
@@ -31,6 +32,7 @@ AGENTE = "Mozilla/5.0 (compatible; RastreadorLicitaciones/1.0)"
 CAMPOS = ("web", "correo", "telefono")
 VALE = 180     # días que se da por bueno un contacto encontrado
 REINTENTO = 30  # días hasta volver a probar con una empresa sin contacto
+LECTURA = 2    # sube cuando se saca algo nuevo de las fichas, para volver a leerlas
 
 
 # --------------------------------------------------------------- nombres ---
@@ -91,8 +93,12 @@ class Texto(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.trozos, self.enlaces, self.fuera, self.a = [], [], 0, None
+        self.pestanas, self.pestana = {}, None
 
     def handle_starttag(self, tag, attrs):
+        m = re.fullmatch(r"tabs-(\d+)", dict(attrs).get("id") or "")
+        if m:  # la ficha de Euskadi va en pestañas
+            self.pestana = self.pestanas.setdefault(int(m.group(1)), [])
         if tag in ("script", "style", "noscript", "template"):
             self.fuera += 1
         elif tag == "a":
@@ -109,6 +115,8 @@ class Texto(HTMLParser):
         d = " ".join(d.split())
         if d and not self.fuera:
             self.trozos.append(d)
+            if self.pestana is not None:
+                self.pestana.append(d)
             if self.a:
                 self.a[1] += " " + d
 
@@ -147,56 +155,138 @@ def permitido(raiz, memoria={}):
 
 
 # ------------------------------------------------------- ficha de Euskadi ---
-ETIQUETAS = {"razon social": "nombre", "cif": "nif", "nif": "nif", "cif nif": "nif", "lote": "lote",
-             "telefono": "telefono", "telefono 1": "telefono", "telefono 2": "telefono2",
-             "email": "correo", "correo electronico": "correo", "web": "web", "pagina web": "web",
-             "direccion web": "web", "fecha registro": "fin"}
-OTRAS = {"clasificacion", "es pyme", "sede social union europea", "codigo nuts", "provincia", "municipio",
-         "direccion postal", "codigo postal", "fax", "pais"}
-CIERRES = re.compile(r"^(empresa adjudicataria|adjudicacion|oferta adjudicataria|contrato|documentos resolucion|"
-                     r"n o? ?de licitadores presentados.*|resolucion definitiva.*)$")
+# Pestañas de la ficha: 6 lotes, 8 empresas que se presentan, 9 resolución.
+LOTES = {"identificador": "nombre", "objeto del contrato": "objeto", "presupuesto del contrato sin iva": "importe",
+         "valor estimado": "", "presupuesto del contrato con iva": ""}
+OFERTAS = {"razon social": "nombre", "cif": "nif", "nif": "nif", "lote": "lote", "telefono": "telefono",
+           "telefono 1": "telefono", "telefono 2": "telefono2", "email": "correo", "correo electronico": "correo",
+           "web": "web", "pagina web": "web", "direccion web": "web", "clasificacion": "", "es pyme": "",
+           "sede social union europea": "", "codigo nuts": "", "provincia": "", "municipio": "",
+           "direccion postal": "", "codigo postal": "", "fax": "", "pais": "", "fecha registro": ""}
+RESOLUCION = {"oferta adjudicataria": "oferta", "precio sin iva": "importe", "precio con iva": "", "razon social": "nombre",
+              "cif": "", "lote": "lote", "n de licitadores presentados": "empresas", "fecha adjudicacion": "fecha",
+              "motivo de la no adjudicacion": "", "plazo": "", "plazo meses": "", "fecha inicio plazo": "",
+              "lugar de ejecucion principal en la ue": "", "nuts del lugar ejecucion principal": "",
+              "nombre del fichero": "", "tipo de fichero": "", "observaciones del fichero": ""}
+SIN_ADJUDICAR = {"desierto": "desierta", "desistimiento": "desistimiento", "renuncia": "renuncia"}
+
+
+def cantidad(t):
+    """'65.455,2' -> 65455.2"""
+    t = re.sub(r"[^\d,]", "", t or "")
+    try:
+        return float(t.replace(",", ".")) or None
+    except ValueError:
+        return None
+
+
+def pares(trozos, etiquetas):
+    """Recorre una pestaña y da (campo, valor); los rótulos sueltos salen como ('', rótulo)."""
+    campo = None
+    for t in trozos:
+        izq, dos, der = t.partition(":")
+        p = plano(t)
+        if p in etiquetas:
+            campo = etiquetas[p]
+        elif dos and der.strip() and plano(izq) in etiquetas and campo is None:
+            yield etiquetas[plano(izq)] or "otro", der.strip()
+        elif p:
+            yield ("" if campo is None else campo or "otro"), t.strip()
+            campo = None
+
+
+def numero_de_lote(*textos):
+    for t in textos:
+        m = re.match(r"\s*(?:lote|lotea)\s*n?[ºo°.]*\s*(\d{1,3})\b", t or "", re.I)
+        if m:
+            return str(int(m.group(1)))
+    return ""
+
+
+def leer_lotes(trozos):
+    lotes = []
+    for campo, v in pares(trozos, LOTES):
+        if campo == "nombre":
+            lotes.append({"nombre": v})
+        elif campo in ("objeto", "importe") and lotes:
+            lotes[-1].setdefault(campo, v)
+    nombres = [plano(l["nombre"]) for l in lotes]
+    numeros = [numero_de_lote(l["nombre"], l.get("objeto")) for l in lotes]
+    if len(set(numeros)) < len(lotes) or "" in numeros:
+        numeros = [str(i + 1) for i in range(len(lotes))]
+    for l, n in zip(lotes, numeros):
+        # Hay organismos que ponen el mismo nombre a todos los lotes y los distinguen en el objeto.
+        texto = l["nombre"] if nombres.count(plano(l["nombre"])) == 1 else l.get("objeto") or l["nombre"]
+        l.update(n=n, clave=plano(l["nombre"]), importe=cantidad(l.get("importe")),
+                 nombre=re.sub(r"(?i)^\s*lotea?\s*n?[ºo°.]*\s*\d+\s*[:.\-–]*\s*", "", texto).strip() or texto)
+    return lotes
+
+
+class Lotes:
+    """Sabe en qué lote va la lectura de una pestaña: por el nombre o, si se repite, por el orden."""
+
+    def __init__(self, lotes):
+        self.lotes, self.i = lotes, -1
+        self.claves = [l["clave"] for l in lotes]
+
+    def rotulo(self, t):
+        if plano(t) in self.claves:
+            self.i += 1
+
+    def numero(self, nombre=""):
+        p = plano(nombre)
+        if p and self.claves.count(p) == 1:
+            return self.lotes[self.claves.index(p)]["n"]
+        return self.lotes[self.i]["n"] if 0 <= self.i < len(self.lotes) else ""
 
 
 def leer_ficha(texto):
-    """Empresas que se presentan, con su contacto, de una ficha del portal de Euskadi.
+    """Lotes, empresas que se presentan (con su contacto) y resolución de una ficha de Euskadi."""
+    pestanas = leer_html(texto).pestanas
+    lotes = leer_lotes(pestanas.get(6, []))
 
-    Solo mira el apartado «Empresas Licitadoras»: en el resto de la ficha hay correos y
-    teléfonos del organismo que no hay que confundir con los de las empresas."""
-    empresas, dentro, actual, campo = [], False, None, None
-    trozos = []
-    for t in leer_html(texto).trozos:
-        izq, dos, der = t.partition(":")
-        if dos and der.strip() and plano(izq) in ETIQUETAS:
-            trozos += [izq, der.strip()]
-        elif t.strip(" :"):
-            trozos.append(t.strip(" :"))
-    for t in trozos:
-        p = plano(t)
-        if p == "empresas licitadoras":
-            dentro, actual, campo = True, None, None
-        elif CIERRES.match(p):
-            dentro, actual, campo = False, None, None
-        elif not dentro:
-            continue
-        elif p in ETIQUETAS:
-            campo = ETIQUETAS[p]
-            if campo == "nombre":
-                actual = {}
-                empresas.append(actual)
-            elif campo == "fin":
-                actual = campo = None
-        elif p in OTRAS:
-            campo = None
-        elif campo and actual is not None:
-            actual.setdefault(campo, t)
-            campo = None
-    salida = []
-    for e in empresas:
-        if e.get("nombre"):
-            salida.append({"nombre": e["nombre"], "nif": e.get("nif", ""), "lote": e.get("lote", ""),
-                           "correo": correo_limpio(e.get("correo")), "web": e.get("web", ""),
-                           "telefono": telefono_limpio(e.get("telefono")) or telefono_limpio(e.get("telefono2"))})
-    return salida
+    empresas, donde = [], Lotes(lotes)
+    for campo, v in pares(pestanas.get(8, []), OFERTAS):
+        if campo == "":
+            donde.rotulo(v)
+        elif campo == "nombre":
+            empresas.append({"nombre": v, "n": donde.numero()})
+        elif campo != "otro" and empresas:
+            empresas[-1].setdefault(campo, v)
+    empresas = [{"nombre": e["nombre"], "nif": e.get("nif", ""), "web": e.get("web", ""),
+                 "lote": donde.numero(e["lote"]) if donde.claves.count(plano(e.get("lote"))) == 1 else e["n"],
+                 "correo": correo_limpio(e.get("correo")),
+                 "telefono": telefono_limpio(e.get("telefono")) or telefono_limpio(e.get("telefono2"))}
+                for e in empresas]
+
+    resultados, donde, tipo = [], Lotes(lotes), "adjudicada"
+    for campo, v in pares(pestanas.get(9, []), RESOLUCION):
+        p = plano(v)
+        if campo == "":
+            donde.rotulo(v)
+            if p == "documentos resolucion":
+                break
+            tipo = SIN_ADJUDICAR.get(p.split(" ")[0] if p else "", "adjudicada" if p == "adjudicacion" else tipo)
+        elif campo == "oferta":
+            resultados.append({"lote": donde.numero(), "tipo": tipo, "fecha": "", "empresas": None,
+                               "ganadores": [], "importe": None, "menor": None, "mayor": None})
+        elif resultados and campo != "otro":
+            r = resultados[-1]
+            if campo == "nombre" and tipo == "adjudicada" and v not in r["ganadores"]:
+                r["ganadores"].append(v)
+            elif campo == "importe" and r["importe"] is None:
+                r["importe"] = cantidad(v)
+            elif campo == "empresas" and r["empresas"] is None and v.isdigit():
+                r["empresas"] = int(v)
+            elif campo == "lote":
+                r["lote"] = donde.numero(v) or r["lote"]
+            elif campo == "fecha" and re.fullmatch(r"\d\d/\d\d/\d{4}", v):
+                r["fecha"] = f"{v[6:]}-{v[3:5]}-{v[:2]}"
+    for r in resultados:  # en los desiertos la ficha no repite el número: se cuentan las que ofertaron
+        if r["empresas"] is None and len(lotes) > 1:
+            r["empresas"] = sum(e["lote"] == r["lote"] for e in empresas)
+    return {"lotes": [{"n": l["n"], "nombre": l["nombre"], "importe": l["importe"]} for l in lotes],
+            "empresas": empresas, "resultados": resultados}
 
 
 # -------------------------------------------------------- web de la empresa ---
@@ -263,14 +353,17 @@ def firma(nombre):
     return re.compile(rf"\b{re.escape(base)}" + (rf" (?:{formas})\b" if forma else r"\b"))
 
 
+# Buzones que no sirven para hablar con la empresa.
+AJENOS = re.compile(r"^(dpo|dpd|rgpd|lopd|gdpr|privacidad|privacy|proteccion[._-]?(?:de[._-]?)?datos|no-?reply|webmaster|abuse)")
+
+
 def ordenar_correos(correos, dominio):
     def nota(c):
         local, _, d = c.partition("@")
         return (not d.endswith(dominio),
-                bool(re.match(r"(dpo|dpd|rgpd|lopd|gdpr|privacidad|protecciondedatos|noreply|no-reply|webmaster|abuse)", local)),
                 not re.match(r"(info|contact|contacto|hola|hello|kaixo|comercial|administracion|oficina|general)", local),
                 len(local))
-    buenos = [c for c in dict.fromkeys(correos) if c and not re.search(
+    buenos = [c for c in dict.fromkeys(correos) if c and not AJENOS.match(c) and not re.search(
         r"\.(png|jpe?g|gif|svg|webp|css|js)$|@(example|ejemplo|dominio|domain|email|correo|sentry|wixpress)", c)]
     return sorted(buenos, key=nota)
 
@@ -362,9 +455,14 @@ def buscar_web(nombre, correo="", web=""):
 def cargar():
     try:
         d = json.loads(FICHERO.read_text(encoding="utf-8"))
-        return {"empresas": d["empresas"], "fichas": d["fichas"]}
+        d = {"empresas": d["empresas"], "fichas": d["fichas"]}
     except (OSError, ValueError, KeyError):
         return {"empresas": {}, "fichas": {}}
+    for v in d["empresas"].values():
+        if AJENOS.match(v.get("correo") or ""):
+            del v["correo"]
+            v["probada"] = ""
+    return d
 
 
 def guardar(d):
@@ -382,29 +480,33 @@ def actualizar(licitaciones, minutos=20, avisar=print, pausa=0.6):
     fin = time.monotonic() + minutos * 60
     d, hoy = cargar(), date.today()
     hace = lambda dias: (hoy - timedelta(days=dias)).isoformat()
-    cuenta = {"fichas": 0, "fallos": 0, "con_web": 0, "probadas": 0}
+    cuenta = {"fichas": 0, "fallos": 0, "con_web": 0, "probadas": 0, "lotes": 0, "con_precio": 0}
 
     orden = sorted(licitaciones, key=lambda x: x["resuelto"] or x["actualizado"], reverse=True)
     puede = None
     for x in orden:
         if not es_euskadi(x["url"]) or time.monotonic() > fin - minutos * 24:  # deja tiempo para las webs
             continue
-        if d["fichas"].get(x["id"], {}).get("actualizado") == x["actualizado"]:
+        ya = d["fichas"].get(x["id"], {})
+        if ya.get("actualizado") == x["actualizado"] and ya.get("lectura") == LECTURA:
             continue
         try:
             puede = puede or permitido("https://www.contratacion.euskadi.eus")
             if not puede(x["url"]):
                 continue
-            empresas = leer_ficha(bajar(x["url"], 40, 6_000_000)[1])
+            ficha = leer_ficha(bajar(x["url"], 40, 6_000_000)[1])
         except (OSError, ValueError):
             cuenta["fallos"] += 1
             if cuenta["fallos"] > 8:
                 break
             continue
         cuenta["fichas"] += 1
-        d["fichas"][x["id"]] = {"actualizado": x["actualizado"], "empresas": [
-            {"nombre": e["nombre"] if es_empresa(e["nombre"], e["nif"]) else "", "lote": e["lote"]} for e in empresas]}
-        for e in empresas:
+        cuenta["lotes"] += len(ficha["lotes"])
+        cuenta["con_precio"] += sum(bool(l["importe"]) for l in ficha["lotes"])
+        d["fichas"][x["id"]] = {**ficha, "actualizado": x["actualizado"], "lectura": LECTURA, "empresas": [
+            {"nombre": e["nombre"] if es_empresa(e["nombre"], e["nif"]) else "", "lote": e["lote"]}
+            for e in ficha["empresas"]]}
+        for e in ficha["empresas"]:
             k = clave(e["nombre"])
             if not es_empresa(e["nombre"], e["nif"]):
                 d["empresas"][k] = {"persona": True, "visto": hoy.isoformat()}
@@ -419,7 +521,8 @@ def actualizar(licitaciones, minutos=20, avisar=print, pausa=0.6):
             d["empresas"][k] = v
         time.sleep(pausa)
     guardar(d)
-    avisar(f"Fichas de Euskadi leídas: {cuenta['fichas']} ({cuenta['fallos']} sin respuesta)")
+    avisar(f"Fichas de Euskadi leídas: {cuenta['fichas']} ({cuenta['fallos']} sin respuesta), "
+           f"{cuenta['lotes']} lotes, {cuenta['con_precio']} con precio de salida")
 
     faltan, nombres = [], {}
     for x in orden:
@@ -463,13 +566,26 @@ def actualizar(licitaciones, minutos=20, avisar=print, pausa=0.6):
     return cuenta
 
 
+def completar_lotes(x, f):
+    """Usa el detalle por lote de la ficha si es coherente con lo que dicen los datos abiertos."""
+    suyos = f.get("resultados") or []
+    if len(f.get("lotes") or []) < 2 or len(suyos) < len(x["resultados"]) or not all(r["lote"] for r in suyos):
+        return
+    ganan = lambda rs: {clave(g) for r in rs for g in r["ganadores"]}
+    if ganan(x["resultados"]) - ganan(suyos):
+        return
+    x["lotes"] = f["lotes"]
+    x["resultados"] = sorted(suyos, key=lambda r: int(r["lote"]))
+
+
 def anadir(datos):
     """Pone en los datos del panel el contacto de cada ganadora y quién más se presentó."""
     d = cargar()
     contactos = {}
     for x in datos["licitaciones"]:
-        ficha = d["fichas"].get(x["id"], {}).get("empresas") or []
-        x["presentadas"] = [[html.unescape(e["nombre"]), e["lote"]] for e in ficha]
+        f = d["fichas"].get(x["id"], {})
+        x["presentadas"] = [[html.unescape(e["nombre"]), e["lote"]] for e in f.get("empresas") or []]
+        completar_lotes(x, f)
         for r in x["resultados"]:
             for g in r["ganadores"]:
                 v = d["empresas"].get(clave(g), {})

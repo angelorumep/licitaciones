@@ -402,7 +402,7 @@ function porque(x) {
   const cat = categorias.length > 1 ? "por sus categorías" : "por su categoría";
   return el("p", { class: "porque" },
     el("span", {}, palabras.length ? "Aparece por" : `Aparece ${cat}`), " ",
-    palabras.map(([p, lote]) => [el("mark", {}, p), " ", lote ? el("span", {}, `(lote ${lote})`) : "", " "]),
+    palabras.map(([p, lote]) => [el("mark", {}, p), " ", lote ? el("span", {}, `(${nombreLote(x, lote).toLowerCase()})`) : "", " "]),
     palabras.length && categorias.length ? [el("span", {}, `y ${cat}`), " "] : "",
     categorias.map(n => [el("span", { class: "categoria" }, n), " "]));
 }
@@ -513,7 +513,7 @@ function cajaEmpresas(x) {
 /* Web, correo y teléfono de la ganadora. Los de autónomos no se publican: esta página la puede ver cualquiera. */
 function contacto(g, x) {
   const c = datos.contactos?.[g], fuera = { target: "_blank", rel: "noopener noreferrer" }, ficha = segura(x.url);
-  if (!c) return "";
+  if (!c) return el("p", {}, "Sin datos de contacto");
   if (c.persona) return el("p", { class: "contacto" }, el("span", {}, "Autónomo. ", ficha ? el("a", { href: ficha, ...fuera }, "Contacto en la ficha oficial") : ""));
   const web = segura(c.web);
   return el("p", { class: "contacto" },
@@ -531,6 +531,8 @@ function otras(x, r) {
   return [...nombres, ...(sueltos ? [sueltos === 1 ? "un autónomo" : `${sueltos} autónomos`] : [])];
 }
 const enumerar = l => l.length > 1 ? `${l.slice(0, -1).join(", ")} y ${l.at(-1)}` : l.join("");
+// Algunos portales numeran los lotes con un código interno: ahí se cuenta por orden.
+const nombreLote = (x, n) => `Lote ${/^\d{4,}$/.test(n) ? x.lotes.findIndex(l => l.n === n) + 1 || n : n}`;
 /* Por cuánto sale cada lote, cuántas empresas se presentan y quién se lo lleva */
 const salida = (x, r) => x.lotes.length > 1 ? x.lotes.find(l => l.n === r.lote)?.importe : x.importe;
 function resultados(x, todos) {
@@ -540,7 +542,7 @@ function resultados(x, todos) {
     const lote = r.lote ? x.lotes.find(l => l.n === r.lote) : null, baja = rebaja(x, r), sale = salida(x, r), mas = otras(x, r);
     const par = (t, ...v) => el("div", {}, el("dt", {}, t), v);
     return el("li", {},
-      varios && r.lote ? el("p", { class: "lote" }, `Lote ${r.lote}`, lote?.nombre ? [": ", resaltar(lote.nombre, x)] : "") : "",
+      varios && r.lote ? el("p", { class: "lote" }, nombreLote(x, r.lote), lote?.nombre ? [": ", resaltar(lote.nombre, x)] : "") : "",
       el("dl", { class: "cifras" },
         par(varios && r.lote ? "El lote sale por" : "Sale por", el("dd", {}, sale ? euro(sale) : el("small", {}, "Sin dato"))),
         par("Se presentan", el("dd", {}, r.empresas == null ? el("small", {}, "Sin dato") : r.empresas === 0 ? "Nadie" : plural(r.empresas, "empresa", "empresas"))),
@@ -648,7 +650,7 @@ function csv() {
   const euro = n => n ? String(n).replace(".", ",") : "";
   const filas = ver.vista === "resoluciones"
     ? [["Resuelta", "Título", "Convoca", "Provincia", "Presupuesto sin IVA", "Lote", "Ganador", "Precio", "% de baja", "Web", "Correo", "Teléfono", "Empresas presentadas", "Oferta más baja", "Oferta más alta", "También se presentaron", "Por qué", "Expediente", "Enlace"],
-      ...seleccion().flatMap(x => x.resultados.map(r => [x.resuelto, x.titulo, x.convoca, zona(x), euro(salida(x, r)), x.resultados.length > 1 ? r.lote : "", r.ganadores.join("; ") || SIN_GANADOR[r.tipo] || "", euro(r.importe), rebaja(x, r) == null ? "" : rebaja(x, r).toFixed(1).replace(".", ","), ...["web", "correo", "telefono"].map(k => r.ganadores.map(g => datos.contactos?.[g]?.[k]).filter(Boolean).join("; ")), r.empresas ?? "", euro(r.menor), euro(r.mayor), otras(x, r).join("; "), porqueTexto(x), x.expediente, x.url]))]
+      ...seleccion().flatMap(x => x.resultados.map(r => [x.resuelto, x.titulo, x.convoca, zona(x), euro(salida(x, r)), x.resultados.length > 1 && r.lote ? nombreLote(x, r.lote).slice(5) : "", r.ganadores.join("; ") || SIN_GANADOR[r.tipo] || "", euro(r.importe), rebaja(x, r) == null ? "" : rebaja(x, r).toFixed(1).replace(".", ","), ...["web", "correo", "telefono"].map(k => r.ganadores.map(g => datos.contactos?.[g]?.[k]).filter(Boolean).join("; ")), r.empresas ?? "", euro(r.menor), euro(r.mayor), otras(x, r).join("; "), porqueTexto(x), x.expediente, x.url]))]
     : [["Relevancia", "Publicada", "Fecha límite", "Título", "Convoca", "Órgano que contrata", "Provincia", "Presupuesto sin IVA", "Estado", "Expediente", "Por qué", "Adjudicatario", "Nota", "Enlace"],
     ...seleccion().map(x => [x.nivel, x.publicado, x.limite.replace("T", " "), x.titulo, x.convoca, x.organo, zona(x), x.importe ? String(x.importe).replace(".", ",") : "", x.fase, x.expediente, porqueTexto(x), x.ganadores.map(g => g.nombre).join("; "), x.nota, x.url])];
   const u = URL.createObjectURL(new Blob(["\ufeff" + filas.map(f => f.map(celda).join(";")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
