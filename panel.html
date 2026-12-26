@@ -247,7 +247,7 @@ dialog .botones output { margin-right: auto; color: var(--urge); font-size: 15px
     </select>
   </div>
   <div class="provincias" id="provincias" role="group" aria-label="Provincias"></div>
-  <div class="recuento"><span id="recuento" role="status"></span><button id="sin-importe" hidden></button><button id="sin-fecha" hidden></button><button id="quitar" hidden>Quitar filtros</button><button class="csv" id="csv">Descargar para Excel</button></div>
+  <div class="recuento"><span id="recuento" role="status"></span><button id="sin-importe" hidden></button><button id="anteriores" hidden></button><button id="sin-fecha" hidden></button><button id="quitar" hidden>Quitar filtros</button><button class="csv" id="csv">Descargar para Excel</button></div>
   <ol class="lista" id="lista"></ol>
   <div class="vacio" id="vacio" hidden></div>
   <button class="boton mas" id="mas" hidden>Ver más</button>
@@ -313,6 +313,9 @@ function el(tag, props = {}, ...hijos) {
 const plano = t => (t || "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const fecha = (t, o) => new Intl.DateTimeFormat("es-ES", o).format(new Date(t));
+/* Resoluciones se abre con el último mes. El 31 de marzo, un mes atrás es el 28 de febrero, no el 3 de marzo. */
+const UN_MES = (d => { const dia = d.getDate(); d.setMonth(d.getMonth() - 1); if (d.getDate() !== dia) d.setDate(0); return iso(d); })(new Date());
+ver.resDesde = UN_MES;
 const euros = n => n ? new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(n) : "";
 const plural = (n, uno, varios) => `${n.toLocaleString("es-ES")} ${n === 1 ? uno : varios}`;
 const zona = x => x.zona.map(z => datos.nombres[z] || z).join(", ");
@@ -344,10 +347,12 @@ function enRango(x) {
 }
 // Solo cuenta en Resoluciones, que es donde se ve el filtro
 const porFechas = () => ver.vista === "resoluciones" && Boolean(ver.resDesde || ver.resHasta);
-function enFechas(x) {
-  const [a, z] = ver.resHasta && ver.resDesde > ver.resHasta ? [ver.resHasta, ver.resDesde] : [ver.resDesde, ver.resHasta || "9999"];
-  return !porFechas() || (x.resuelto ? x.resuelto >= a && x.resuelto <= z : ver.sinFecha);
+const entreFechas = () => ver.resHasta && ver.resDesde > ver.resHasta ? [ver.resHasta, ver.resDesde] : [ver.resDesde, ver.resHasta || "9999"];
+function resueltaEnFechas(x) {
+  const [a, z] = entreFechas();
+  return !(ver.resDesde || ver.resHasta) || (x.resuelto ? x.resuelto >= a && x.resuelto <= z : ver.sinFecha);
 }
+const enFechas = x => !porFechas() || resueltaEnFechas(x);
 function pasa(x, salvo = "") {
   if (ver.vista !== "guardadas" && ver.vista !== "descartadas" && !ver.nivel.includes((x.nivel || "baja")[0])) return false;
   if (salvo !== "importe" && !enRango(x)) return false;
@@ -458,7 +463,7 @@ function pintarMedidor() {
 }
 function pintarVistas() {
   $("vistas").replaceChildren(...VISTAS.map(([id, nombre, de]) => {
-    const n = datos.licitaciones.filter(x => de(x) && (["guardadas", "descartadas"].includes(id) || x.nivel !== "baja")).length;
+    const n = datos.licitaciones.filter(x => de(x) && (["guardadas", "descartadas"].includes(id) || x.nivel !== "baja") && (id !== "resoluciones" || resueltaEnFechas(x))).length;
     return el("button", { type: "button", "aria-pressed": String(ver.vista === id), onclick: () => { ver.vista = id; ver.dia = ""; ver.limite = TANDA; pintar(); } }, nombre, " ", el("span", {}, n.toLocaleString("es-ES")));
   }));
 }
@@ -514,7 +519,13 @@ function pintarPie(s) {
   };
   avisoDe("sin-importe", ver.desde || ver.hasta, x => !x.importe, ver.sinImporte, "el importe", "importe");
   avisoDe("sin-fecha", porFechas(), x => !x.resuelto, ver.sinFecha, "la fecha", "fechas");
-  $("quitar").hidden = !(ver.dia || ver.texto || ver.desde || ver.hasta || porFechas() || ver.provincias.size || ver.nivel !== "am");
+  const antes = porFechas() && ver.resDesde ? datos.licitaciones.filter(x => x.resuelto && x.resuelto < entreFechas()[0] && de(x) && pasa(x, "fechas")).length : 0;
+  $("anteriores").hidden = !antes;
+  $("anteriores").textContent = `Ver también ${antes === 1 ? "una anterior" : `${antes.toLocaleString("es-ES")} anteriores`}`;
+  const otrasFechas = ver.vista === "resoluciones" && (ver.resDesde !== UN_MES || ver.resHasta);
+  const otros = ver.dia || ver.texto || ver.desde || ver.hasta || ver.provincias.size || ver.nivel !== "am";
+  $("quitar").hidden = !(otros || otrasFechas);
+  $("quitar").textContent = otros ? "Quitar filtros" : "Volver al último mes";
   $("csv").hidden = !s.length;
   $("mas").hidden = s.length <= ver.limite;
   $("vacio").hidden = s.length > 0;
@@ -772,8 +783,9 @@ $("abrir-filtros").onclick = abrirFiltros;
 $("csv").onclick = csv;
 $("mas").onclick = () => { ver.limite += TANDA; pintarLista(); };
 $("quitar").onclick = () => {
-  Object.assign(ver, { texto: "", nivel: "am", desde: 0, hasta: 0, sinImporte: false, resDesde: "", resHasta: "", sinFecha: false, dia: "", limite: TANDA }); ver.provincias.clear();
-  $("texto").value = ""; $("nivel").value = "am"; for (const k of ["desde", "hasta", "resuelta-desde", "resuelta-hasta"]) $(k).value = "";
+  Object.assign(ver, { texto: "", nivel: "am", desde: 0, hasta: 0, sinImporte: false, resDesde: UN_MES, resHasta: "", sinFecha: false, dia: "", limite: TANDA }); ver.provincias.clear();
+  $("texto").value = ""; $("nivel").value = "am"; for (const k of ["desde", "hasta", "resuelta-hasta"]) $(k).value = "";
+  $("resuelta-desde").value = UN_MES;
   pintar();
 };
 $("texto").oninput = e => { ver.texto = e.target.value.trim(); ver.limite = TANDA; pintarMedidor(); pintarProvincias(); pintarLista(); };
@@ -788,9 +800,15 @@ for (const k of ["desde", "hasta"]) {
 }
 for (const [id, k] of [["resuelta-desde", "resDesde"], ["resuelta-hasta", "resHasta"]]) {
   $(id).max = iso(new Date());
+  $(id).value = ver[k];
   // Mientras se teclea el año pasan por aquí fechas como 0002: no cuentan
   $(id).onchange = e => { const v = e.target.value >= "2000" ? e.target.value : ""; if (v !== ver[k]) { ver[k] = v; ver.limite = TANDA; pintar(); } };
 }
+$("anteriores").onclick = () => {
+  // Si las fechas estaban al revés, la más antigua es la de «hasta»
+  if (ver.resHasta && ver.resDesde > ver.resHasta) ver.resHasta = ver.resDesde;
+  ver.resDesde = ""; $("resuelta-desde").value = ""; $("resuelta-hasta").value = ver.resHasta; ver.limite = TANDA; pintar();
+};
 $("sin-fecha").onclick = () => { ver.sinFecha = !ver.sinFecha; ver.limite = TANDA; pintar(); };
 $("sin-importe").onclick = () => { ver.sinImporte = !ver.sinImporte; ver.limite = TANDA; pintar(); };
 if (ES_WEB) {
