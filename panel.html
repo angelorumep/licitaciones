@@ -94,6 +94,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .filtros .rango { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; background: var(--papel); border: 1px solid var(--raya); border-radius: 4px; }
 .rango label { display: flex; align-items: center; gap: 8px; color: var(--suave); }
 .rango input[type=text] { width: 96px; min-height: 30px; padding: 2px 4px; border: 0; border-bottom: 1px solid var(--suave); border-radius: 0; background: none; color: var(--tinta); text-align: right; }
+.filtros .rango[hidden] { display: none; }
+.rango input[type=date] { width: 128px; min-height: 30px; padding: 2px 0; border: 0; border-bottom: 1px solid var(--suave); border-radius: 0; background: none; color: var(--tinta); }
 .provincias { display: flex; flex-wrap: wrap; gap: 6px; }
 .provincias button { min-height: 32px; padding: 3px 11px; border: 1px solid var(--raya); border-radius: 16px; background: none; font-size: 15px; cursor: pointer; }
 .provincias button[aria-pressed=true] { background: var(--tinta); border-color: var(--tinta); color: var(--papel); }
@@ -188,6 +190,8 @@ dialog .botones output { margin-right: auto; color: var(--urge); font-size: 15px
   .contacto a { padding-block: 5px; }
   .rango label { flex: 1 1 auto; }
   .rango input[type=text] { flex: 1 1 60px; width: 60px; }
+  .rango.fechas { flex-wrap: wrap; padding-block: 5px; }
+  .rango input[type=date] { flex: 1 1 128px; min-height: 36px; }
   .lado { grid-column: 2; text-align: left; margin-top: 6px; }
   .lado b { display: inline; margin-right: 8px; }
   .detalle dl { grid-template-columns: 1fr; gap: 0; }
@@ -231,6 +235,10 @@ dialog .botones output { margin-right: auto; color: var(--urge); font-size: 15px
       <label>a <input type="text" id="hasta" inputmode="numeric" autocomplete="off" list="importes" placeholder="sin tope" aria-label="Presupuesto máximo en euros"> €</label>
       <datalist id="importes"><option value="5.000"><option value="15.000"><option value="30.000"><option value="60.000"><option value="100.000"><option value="250.000"></datalist>
     </div>
+    <div class="rango fechas" id="fechas" role="group" aria-label="Fecha de resolución" hidden>
+      <label>Resuelta desde <input type="date" id="resuelta-desde"></label>
+      <label>hasta <input type="date" id="resuelta-hasta"></label>
+    </div>
     <select id="orden" aria-label="Orden">
       <option value="plazo">Primero lo que antes cierra</option>
       <option value="nuevas">Primero lo último publicado</option>
@@ -239,7 +247,7 @@ dialog .botones output { margin-right: auto; color: var(--urge); font-size: 15px
     </select>
   </div>
   <div class="provincias" id="provincias" role="group" aria-label="Provincias"></div>
-  <div class="recuento"><span id="recuento" role="status"></span><button id="sin-importe" hidden></button><button id="quitar" hidden>Quitar filtros</button><button class="csv" id="csv">Descargar para Excel</button></div>
+  <div class="recuento"><span id="recuento" role="status"></span><button id="sin-importe" hidden></button><button id="sin-fecha" hidden></button><button id="quitar" hidden>Quitar filtros</button><button class="csv" id="csv">Descargar para Excel</button></div>
   <ol class="lista" id="lista"></ol>
   <div class="vacio" id="vacio" hidden></div>
   <button class="boton mas" id="mas" hidden>Ver más</button>
@@ -275,7 +283,7 @@ const RAIZ = document.documentElement.dataset, ES_WEB = "web" in RAIZ, REPO = RA
 const GRUPOS = ["fuertes", "normales", "debiles", "ignorar"];
 const DIAS = 42, TANDA = 100;
 let datos = { licitaciones: [], config: { provincias: [], palabras: {}, materias: [] }, nombres: {}, todas: [], ultima: "" };
-const ver = { vista: "abiertas", texto: "", nivel: "am", desde: 0, hasta: 0, sinImporte: false, orden: "plazo", provincias: new Set(), dia: "", limite: TANDA };
+const ver = { vista: "abiertas", texto: "", nivel: "am", desde: 0, hasta: 0, sinImporte: false, resDesde: "", resHasta: "", sinFecha: false, orden: "plazo", provincias: new Set(), dia: "", limite: TANDA };
 const abiertos = new Set();
 
 const RESUELTAS = ["adjudicada", "desierta"];
@@ -334,9 +342,16 @@ function enRango(x) {
   const [a, z] = ver.hasta && ver.desde > ver.hasta ? [ver.hasta, ver.desde] : [ver.desde, ver.hasta || Infinity];
   return !(ver.desde || ver.hasta) || (x.importe ? x.importe >= a && x.importe <= z : ver.sinImporte);
 }
+// Solo cuenta en Resoluciones, que es donde se ve el filtro
+const porFechas = () => ver.vista === "resoluciones" && Boolean(ver.resDesde || ver.resHasta);
+function enFechas(x) {
+  const [a, z] = ver.resHasta && ver.resDesde > ver.resHasta ? [ver.resHasta, ver.resDesde] : [ver.resDesde, ver.resHasta || "9999"];
+  return !porFechas() || (x.resuelto ? x.resuelto >= a && x.resuelto <= z : ver.sinFecha);
+}
 function pasa(x, salvo = "") {
   if (ver.vista !== "guardadas" && ver.vista !== "descartadas" && !ver.nivel.includes((x.nivel || "baja")[0])) return false;
   if (salvo !== "importe" && !enRango(x)) return false;
+  if (salvo !== "fechas" && !enFechas(x)) return false;
   if (salvo !== "provincia" && ver.provincias.size && ![...ver.provincias].some(p => enProvincia(x, p))) return false;
   if (salvo !== "dia" && ver.dia && x.limite.slice(0, 10) !== ver.dia) return false;
   if (ver.texto) {
@@ -460,9 +475,17 @@ function pintarLista() {
   $("lista").replaceChildren(...s.slice(0, ver.limite).map(fila));
   pintarPie(s);
 }
+/* El panel empieza 30 días antes de la primera búsqueda: lo resuelto antes está incompleto y hay que decirlo */
+function avisoHistorico() {
+  if (!porFechas() || !datos.primera) return "";
+  const d = new Date(datos.primera + "Z"); d.setDate(d.getDate() - 30);
+  const inicio = iso(d), desde = [ver.resDesde, ver.resHasta].filter(Boolean).sort()[0];
+  return (ver.resDesde && ver.resHasta ? desde : ver.resDesde) >= inicio ? "" : ` El panel lee lo publicado desde el ${fecha(inicio + "T12:00", { day: "numeric", month: "long", year: "numeric" })}: de lo resuelto antes solo tiene una parte.`;
+}
 /* Cómo se están resolviendo las que tienes en pantalla */
 function pintarBalance(s) {
   const b = $("balance");
+  $("fechas").hidden = ver.vista !== "resoluciones";
   b.hidden = ver.vista !== "resoluciones" || !s.length;
   $("orden").options[0].textContent = ver.vista === "resoluciones" ? "Primero lo último resuelto" : ver.vista === "cerradas" ? "Primero lo último publicado" : "Primero lo que antes cierra";
   if (b.hidden) return;
@@ -476,16 +499,22 @@ function pintarBalance(s) {
   b.replaceChildren(
     empresas.length > 4 ? el("p", {}, `De media se presentan ${uno(media(empresas))} empresas${bajas.length > 4 ? ` y se gana con un ${uno(media(bajas))} % menos que el presupuesto` : ""}.`) : "",
     top.length ? el("p", {}, "Quién gana más: ", top.map(([g, n], i) => [i ? ", " : "", el("button", { type: "button", onclick: () => { ver.texto = g; $("texto").value = g; ver.limite = TANDA; pintar(); } }, g), ` (${n})`])) : "",
-    relee.length ? el("p", {}, "Todavía se está completando el número de empresas de las resoluciones más antiguas. Donde pone «sin dato» aparecerá en las próximas búsquedas.") : "");
+    relee.length ? el("p", {}, "Todavía se está completando el número de empresas de las resoluciones más antiguas. Donde pone «sin dato» aparecerá en las próximas búsquedas.") : "",
+    avisoHistorico() ? el("p", {}, avisoHistorico().trim()) : "");
 }
 function pintarPie(s) {
   pintarBalance(s);
   $("recuento").textContent = plural(s.length, "licitación", "licitaciones") + (ver.dia ? ` que ${s.length === 1 ? "cierra" : "cierran"} el ${fecha(ver.dia + "T12:00", { day: "numeric", month: "long" })}` : "");
-  // Hay organismos que no publican el importe: que no desaparezcan sin decirlo
-  const ocultas = ver.desde || ver.hasta ? datos.licitaciones.filter(x => !x.importe && VISTAS.find(v => v[0] === ver.vista)[2](x) && pasa(x, "importe")).length : 0;
-  $("sin-importe").hidden = !ocultas;
-  $("sin-importe").textContent = ver.sinImporte ? `Ocultar ${ocultas === 1 ? "la que no publica" : `las ${ocultas} que no publican`} el importe` : `Ver también ${ocultas === 1 ? "una que no publica" : `${ocultas} que no publican`} el importe`;
-  $("quitar").hidden = !(ver.dia || ver.texto || ver.desde || ver.hasta || ver.provincias.size || ver.nivel !== "am");
+  // Hay organismos que no publican el importe o la fecha: que no desaparezcan sin decirlo
+  const de = VISTAS.find(v => v[0] === ver.vista)[2];
+  const avisoDe = (id, activo, falta, incluidas, dato, salvo) => {
+    const n = activo ? datos.licitaciones.filter(x => falta(x) && de(x) && pasa(x, salvo)).length : 0;
+    $(id).hidden = !n;
+    $(id).textContent = incluidas ? `Ocultar ${n === 1 ? "la que no publica" : `las ${n} que no publican`} ${dato}` : `Ver también ${n === 1 ? "una que no publica" : `${n} que no publican`} ${dato}`;
+  };
+  avisoDe("sin-importe", ver.desde || ver.hasta, x => !x.importe, ver.sinImporte, "el importe", "importe");
+  avisoDe("sin-fecha", porFechas(), x => !x.resuelto, ver.sinFecha, "la fecha", "fechas");
+  $("quitar").hidden = !(ver.dia || ver.texto || ver.desde || ver.hasta || porFechas() || ver.provincias.size || ver.nivel !== "am");
   $("csv").hidden = !s.length;
   $("mas").hidden = s.length <= ver.limite;
   $("vacio").hidden = s.length > 0;
@@ -495,6 +524,7 @@ function pintarPie(s) {
       ? "Aún no hay licitaciones. La primera búsqueda lee los últimos 30 días y es la más larga; después solo se descarga lo nuevo."
       : ver.vista === "guardadas" ? "Aún no has guardado ninguna. Pulsa «Guardar» en las que quieras seguir y las tendrás aquí, con tus notas."
       : ver.vista === "descartadas" ? "No has quitado ninguna. Cuando pulses «Quitar» en una licitación pasará aquí, y podrás devolverla al panel cuando quieras."
+      : porFechas() ? `No hay ninguna resuelta en esas fechas con estos filtros.${avisoHistorico()}`
       : "No hay ninguna con estos filtros. Prueba a incluir la relevancia baja o a quitar alguna provincia."));
   }
 }
@@ -742,8 +772,9 @@ $("abrir-filtros").onclick = abrirFiltros;
 $("csv").onclick = csv;
 $("mas").onclick = () => { ver.limite += TANDA; pintarLista(); };
 $("quitar").onclick = () => {
-  Object.assign(ver, { texto: "", nivel: "am", desde: 0, hasta: 0, sinImporte: false, dia: "", limite: TANDA }); ver.provincias.clear();
-  $("texto").value = ""; $("nivel").value = "am"; $("desde").value = $("hasta").value = ""; pintar();
+  Object.assign(ver, { texto: "", nivel: "am", desde: 0, hasta: 0, sinImporte: false, resDesde: "", resHasta: "", sinFecha: false, dia: "", limite: TANDA }); ver.provincias.clear();
+  $("texto").value = ""; $("nivel").value = "am"; for (const k of ["desde", "hasta", "resuelta-desde", "resuelta-hasta"]) $(k).value = "";
+  pintar();
 };
 $("texto").oninput = e => { ver.texto = e.target.value.trim(); ver.limite = TANDA; pintarMedidor(); pintarProvincias(); pintarLista(); };
 for (const k of ["nivel", "orden"]) $(k).onchange = e => { ver[k] = e.target.value; ver.limite = TANDA; pintar(); };
@@ -755,6 +786,12 @@ for (const k of ["desde", "hasta"]) {
   $(k).oninput = () => { clearTimeout(esperaImporte); esperaImporte = setTimeout(aplicar, 500); };
   $(k).onchange = () => { aplicar(); $(k).value = ver[k] ? ver[k].toLocaleString("es-ES", { useGrouping: "always" }) : ""; };
 }
+for (const [id, k] of [["resuelta-desde", "resDesde"], ["resuelta-hasta", "resHasta"]]) {
+  $(id).max = iso(new Date());
+  // Mientras se teclea el año pasan por aquí fechas como 0002: no cuentan
+  $(id).onchange = e => { const v = e.target.value >= "2000" ? e.target.value : ""; if (v !== ver[k]) { ver[k] = v; ver.limite = TANDA; pintar(); } };
+}
+$("sin-fecha").onclick = () => { ver.sinFecha = !ver.sinFecha; ver.limite = TANDA; pintar(); };
 $("sin-importe").onclick = () => { ver.sinImporte = !ver.sinImporte; ver.limite = TANDA; pintar(); };
 if (ES_WEB) {
   for (const id of ["buscar", "abrir-filtros"]) $(id).hidden = !REPO;
