@@ -104,6 +104,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .recuento { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-block: 18px 8px; color: var(--suave); }
 .recuento button { padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .recuento .csv { margin-left: auto; }
+.llevar { margin: 0 0 14px; max-width: 75ch; color: var(--suave); }
+.llevar button { margin-right: 14px; padding: 0; border: 0; background: none; color: var(--tinta); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 
 .lista { list-style: none; margin: 0; padding: 0; background: var(--papel); }
 .fila { display: grid; grid-template-columns: 104px minmax(0, 1fr) 158px; gap: 4px 22px; padding: 18px 20px 16px 0; border-bottom: 1px solid var(--raya); border-left: 5px solid var(--baja); content-visibility: auto; contain-intrinsic-size: auto 150px; }
@@ -248,6 +250,7 @@ dialog .botones output { margin-right: auto; color: var(--urge); font-size: 15px
   </div>
   <div class="provincias" id="provincias" role="group" aria-label="Provincias"></div>
   <div class="recuento"><span id="recuento" role="status"></span><button id="sin-importe" hidden></button><button id="anteriores" hidden></button><button id="sin-fecha" hidden></button><button id="quitar" hidden>Quitar filtros</button><button class="csv" id="csv">Descargar para Excel</button></div>
+  <p class="llevar" id="llevar" hidden><span id="llevar-texto"></span> <button id="llevar-copiar">Pasarlo a otro dispositivo</button> <button id="llevar-pegar">Traerlo de otro</button></p>
   <ol class="lista" id="lista"></ol>
   <div class="vacio" id="vacio" hidden></div>
   <button class="boton mas" id="mas" hidden>Ver más</button>
@@ -324,12 +327,79 @@ function faltan(limite) {
   const a = new Date(); a.setHours(0, 0, 0, 0);
   return Math.round((new Date(limite.slice(0, 10) + "T00:00") - a) / 864e5);
 }
-const marcasWeb = () => { try { return JSON.parse(localStorage.getItem("licitaciones-marcas")) || {}; } catch { return {}; } };
+/* ---------- marcas en la web ----------
+   Cada navegador guarda las suyas, por duplicado (localStorage e IndexedDB) y con la hora de cada una:
+   así se pueden juntar dos copias, o las de dos dispositivos, y vale siempre lo último que se pulsó. */
+const MARCAS = "licitaciones-marcas";
+const marcasWeb = () => { try { return JSON.parse(localStorage.getItem(MARCAS)) || {}; } catch { return {}; } };
+function juntar(a, b) {
+  const m = { ...a };
+  for (const [id, n] of Object.entries(b)) {
+    const v = m[id], tv = v?.t || 0, tn = n.t || 0;
+    if (!v || tn > tv || (tn === tv && !v.marca && n.marca)) m[id] = n;
+  }
+  return m;
+}
+/* Junta «mas» con la segunda copia y devuelve el total. Sin argumento, solo la lee. */
+const copiaMarcas = mas => new Promise((bien, mal) => {
+  const abrir = indexedDB.open(MARCAS, 1);
+  abrir.onupgradeneeded = () => abrir.result.createObjectStore("marcas");
+  abrir.onerror = () => mal(abrir.error);
+  abrir.onsuccess = () => {
+    const bd = abrir.result, tr = bd.transaction("marcas", mas ? "readwrite" : "readonly", { durability: "strict" }), caja = tr.objectStore("marcas"), leer = caja.get("todas");
+    let m = {};
+    leer.onsuccess = () => { m = juntar(leer.result || {}, mas || {}); if (mas) caja.put(m, "todas"); };
+    tr.oncomplete = () => { bd.close(); bien(m); };
+    tr.onabort = tr.onerror = () => { bd.close(); mal(tr.error); };
+  };
+});
+const leerMarcas = async () => juntar(marcasWeb(), await copiaMarcas().catch(() => ({})));
+async function guardarMarcas(mas) {
+  const m = juntar(marcasWeb(), mas);
+  let copias = 0;
+  try { localStorage.setItem(MARCAS, JSON.stringify(m)); copias++; } catch { /* queda la otra */ }
+  try { await copiaMarcas(m); copias++; } catch { /* queda la primera */ }
+  if (!copias) throw new Error("Este navegador no deja guardar marcas");
+  navigator.storage?.persist?.().catch(() => {});
+}
+/* Pone en la lista lo que haya guardado y dice si ha cambiado algo */
+function aplicarMarcas(m) {
+  let cambios = 0;
+  for (const x of datos.licitaciones) {
+    const marca = m[x.id]?.marca || "", nota = m[x.id]?.nota || "";
+    if ((x.marca || "") !== marca || (x.nota || "") !== nota) { x.marca = marca; x.nota = nota; cambios++; }
+  }
+  return cambios;
+}
+/* Las marcas viajan dentro del enlace, detrás de #: esa parte no se envía a ningún servidor */
+const FEEDS = { p: "https://contrataciondelestado.es/sindicacion/licitacionesPerfilContratante/", a: "https://contrataciondelestado.es/sindicacion/PlataformasAgregadasSinMenores/" };
+const pasar = async (bytes, por) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(por)).arrayBuffer());
+async function enlaceMarcas() {
+  const m = await leerMarcas(), lista = [];
+  for (const { id } of datos.licitaciones) {
+    const corta = Object.entries(FEEDS).find(([, f]) => id.startsWith(f)), v = m[id];
+    if (corta && v) lista.push([corta[0] + Number(id.slice(corta[1].length)).toString(36), v.marca[0] || "", Math.floor((v.t || 0) / 1000), ...(v.nota ? [v.nota] : [])]);
+  }
+  const b = await pasar(new TextEncoder().encode(JSON.stringify(lista)), new CompressionStream("deflate-raw"));
+  return `${location.origin}${location.pathname}#marcas=${btoa(String.fromCharCode(...b)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")}`;
+}
+async function traerMarcas(texto) {
+  const b64 = /#marcas=([\w-]+)/.exec(texto)?.[1];
+  if (!b64) throw new Error("Eso no es un enlace de marcas. Cópialo en el otro dispositivo, en «Quitadas».");
+  let m = {};
+  try {
+    const b = Uint8Array.from(atob(b64.replaceAll("-", "+").replaceAll("_", "/")), l => l.charCodeAt(0));
+    for (const [id, marca, t, nota] of JSON.parse(new TextDecoder().decode(await pasar(b, new DecompressionStream("deflate-raw")))))
+      if (/^[pa][0-9a-z]{1,9}$/.test(id)) m[FEEDS[id[0]] + parseInt(id.slice(1), 36)] = { marca: { d: "descartada", g: "guardada" }[marca] || "", nota: String(nota || "").slice(0, 4000), t: Math.min(Number(t) * 1000 || 0, Date.now()) };
+  } catch { throw new Error("El enlace ha llegado cortado. Vuelve a copiarlo entero."); }
+  await guardarMarcas(m);
+  const n = aplicarMarcas(await leerMarcas());
+  pintar();
+  avisar(n ? `Hecho: ${plural(n, "marca traída", "marcas traídas")} a este navegador.` : "Este navegador ya tenía esas mismas marcas.");
+}
 async function api(ruta, cuerpo) {
   if (ES_WEB && ruta === "marca") {
-    const m = marcasWeb();
-    if (cuerpo.marca || cuerpo.nota) m[cuerpo.id] = { marca: cuerpo.marca, nota: cuerpo.nota }; else delete m[cuerpo.id];
-    try { localStorage.setItem("licitaciones-marcas", JSON.stringify(m)); } catch { throw new Error("Este navegador no deja guardar marcas"); }
+    await guardarMarcas({ [cuerpo.id]: { marca: cuerpo.marca || "", nota: cuerpo.nota || "", t: Date.now() } });
     return {};
   }
   const r = await fetch("/api/" + ruta, cuerpo === undefined ? {} : {
@@ -529,6 +599,10 @@ function pintarPie(s) {
   $("csv").hidden = !s.length;
   $("mas").hidden = s.length <= ver.limite;
   $("vacio").hidden = s.length > 0;
+  const marcadas = ver.vista === "guardadas" || ver.vista === "descartadas";
+  $("llevar").hidden = !ES_WEB || !marcadas;
+  $("llevar-texto").textContent = `Lo que ${ver.vista === "guardadas" ? "guardas" : "quitas"} se queda en este navegador. Si abres el panel en otro, o desde otra aplicación, allí no estará.`;
+  $("llevar-copiar").hidden = !datos.licitaciones.some(x => x.marca);
   if (!s.length) {
     const sinNada = !datos.licitaciones.length;
     $("vacio").replaceChildren(el("p", {}, sinNada
@@ -740,8 +814,9 @@ async function cargar() {
     const r = await fetch("datos.json", { cache: "no-cache" });
     if (!r.ok) throw new Error("Todavía no hay datos publicados.");
     datos = await r.json();
-    const m = marcasWeb();
-    for (const x of datos.licitaciones) Object.assign(x, m[x.id]);
+    const m = await leerMarcas();
+    aplicarMarcas(m);
+    if (Object.keys(m).length) guardarMarcas(m).catch(() => {}); // rehace la copia que falte
   } else datos = await api("datos");
   const d = new Date(), ahora = `${iso(d)}T${d.toTimeString().slice(0, 5)}`;
   for (const x of datos.licitaciones) if (x.fase === "abierta" && x.limite && x.limite < ahora) x.fase = "cerrada";
@@ -818,6 +893,34 @@ if (ES_WEB) {
   $("t-dialogo").nextElementSibling.textContent = "Elige lo que quieras y copia los cambios: después se pegan en GitHub.";
 }
 try { await cargar(); } catch (e) { avisar(e.message, true); }
+if (ES_WEB && datos) {
+  const traer = async texto => { try { await traerMarcas(texto); } catch (e) { avisar(e.message, true); } scrollTo(0, 0); };
+  const delEnlace = async () => {
+    if (!location.hash.startsWith("#marcas=")) return;
+    const h = location.hash;
+    history.replaceState(null, "", location.pathname + location.search);
+    await traer(h);
+  };
+  $("llevar-copiar").onclick = async () => {
+    try {
+      const enlace = enlaceMarcas();
+      if (matchMedia("(pointer: coarse)").matches && navigator.share) await navigator.share({ url: await enlace });
+      else { await navigator.clipboard.write([new ClipboardItem({ "text/plain": enlace.then(t => new Blob([t], { type: "text/plain" })) })]); avisar("Enlace copiado. Mándatelo y ábrelo en el otro dispositivo: las marcas de los dos se juntan."); scrollTo(0, 0); }
+    } catch (e) { if (e.name !== "AbortError") avisar("No se ha podido copiar el enlace.", true); }
+  };
+  $("llevar-pegar").onclick = async () => {
+    let texto = "";
+    try { texto = await navigator.clipboard.readText(); } catch { texto = prompt("Pega aquí el enlace que copiaste en el otro dispositivo") || ""; }
+    if (texto) await traer(texto);
+  };
+  // Si el panel está abierto en dos pestañas, o vuelve de segundo plano, se pone al día con lo que hayas marcado en la otra
+  const alDia = async () => { if (aplicarMarcas(await leerMarcas())) pintar(); };
+  addEventListener("storage", e => { if (e.key === MARCAS) alDia(); });
+  addEventListener("pageshow", e => { if (e.persisted) alDia(); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) alDia(); });
+  addEventListener("hashchange", delEnlace);
+  await delEnlace();
+}
 if (!ES_WEB) vigilar();
 </script>
 </body>
