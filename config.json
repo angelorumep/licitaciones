@@ -76,14 +76,15 @@
       "feria",
       "exposicion",
       "escenic*",
-      "escenograf*"
+      "escenograf*",
+      "dinamizacion",
+      "escenario",
+      "festival",
+      "carpa"
     ],
     "debiles": [
       "asistencia tecnica",
       "videovigilancia",
-      "escenario",
-      "festival",
-      "carpa",
       "azoka*"
     ],
     "ignorar": [
@@ -191,6 +192,11 @@
     {
       "cpv": "7996",
       "nombre": "Servicios de fotografía",
+      "nivel": "media"
+    },
+    {
+      "cpv": "793414",
+      "nombre": "Campañas de publicidad",
       "nivel": "media"
     },
     {
