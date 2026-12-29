@@ -1,0 +1,10 @@
+{
+  "name": "licitaciones-marcas",
+  "main": "marcas.js",
+  "compatibility_date": "2026-12-29",
+  "durable_objects": { "bindings": [{ "name": "MARCAS", "class_name": "Marcas" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Marcas"] }],
+  // Donde se guarda. Con otro nombre se empieza de cero, con una clave nueva.
+  "vars": { "CAJA": "panel" },
+  "observability": { "enabled": true, "traces": { "enabled": true } }
+}

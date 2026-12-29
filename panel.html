@@ -250,7 +250,7 @@ dialog .botones output { margin-right: auto; color: var(--urge); font-size: 15px
   </div>
   <div class="provincias" id="provincias" role="group" aria-label="Provincias"></div>
   <div class="recuento"><span id="recuento" role="status"></span><button id="sin-importe" hidden></button><button id="anteriores" hidden></button><button id="sin-fecha" hidden></button><button id="quitar" hidden>Quitar filtros</button><button class="csv" id="csv">Descargar para Excel</button></div>
-  <p class="llevar" id="llevar" hidden><span id="llevar-texto"></span> <button id="llevar-copiar">Pasarlo a otro dispositivo</button> <button id="llevar-pegar">Traerlo de otro</button></p>
+  <p class="llevar" id="llevar" hidden><span id="llevar-texto"></span> <button id="llevar-activar">Sincronizar mis dispositivos</button> <button id="llevar-pegar">Pegar el enlace de otro</button><button id="llevar-enviar">Enviar mi enlace</button></p>
   <ol class="lista" id="lista"></ol>
   <div class="vacio" id="vacio" hidden></div>
   <button class="boton mas" id="mas" hidden>Ver más</button>
@@ -362,44 +362,62 @@ async function guardarMarcas(mas) {
   if (!copias) throw new Error("Este navegador no deja guardar marcas");
   navigator.storage?.persist?.().catch(() => {});
 }
+const escribiendo = new Set(); // notas a medio escribir: no se tocan
 /* Pone en la lista lo que haya guardado y dice si ha cambiado algo */
 function aplicarMarcas(m) {
   let cambios = 0;
   for (const x of datos.licitaciones) {
+    if (escribiendo.has(x.id)) continue;
     const marca = m[x.id]?.marca || "", nota = m[x.id]?.nota || "";
     if ((x.marca || "") !== marca || (x.nota || "") !== nota) { x.marca = marca; x.nota = nota; cambios++; }
   }
   return cambios;
 }
-/* Las marcas viajan dentro del enlace, detrás de #: esa parte no se envía a ningún servidor */
-const FEEDS = { p: "https://contrataciondelestado.es/sindicacion/licitacionesPerfilContratante/", a: "https://contrataciondelestado.es/sindicacion/PlataformasAgregadasSinMenores/" };
-const pasar = async (bytes, por) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(por)).arrayBuffer());
-async function enlaceMarcas() {
-  const m = await leerMarcas(), lista = [];
-  for (const { id } of datos.licitaciones) {
-    const corta = Object.entries(FEEDS).find(([, f]) => id.startsWith(f)), v = m[id];
-    if (corta && v) lista.push([corta[0] + Number(id.slice(corta[1].length)).toString(36), v.marca[0] || "", Math.floor((v.t || 0) / 1000), ...(v.nota ? [v.nota] : [])]);
-  }
-  const b = await pasar(new TextEncoder().encode(JSON.stringify(lista)), new CompressionStream("deflate-raw"));
-  return `${location.origin}${location.pathname}#marcas=${btoa(String.fromCharCode(...b)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")}`;
+/* Copia común en Cloudflare (nube/marcas.js). Entra quien tenga la clave, que viaja en el enlace detrás de #: esa parte no se envía a ningún servidor. */
+const NUBE = "https://licitaciones-marcas.angelprieto001.workers.dev/", CLAVE = "licitaciones-clave";
+const claveNube = () => { try { return localStorage.getItem(CLAVE) || ""; } catch { return ""; } };
+let fallaNube = false, ultimaNube = 0;
+async function llamarNube(clave, marcas, suelta) {
+  const r = await fetch(NUBE, { method: "POST", keepalive: !!suelta, signal: AbortSignal.timeout(15000),
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${clave}` }, body: JSON.stringify({ marcas }) });
+  if (r.status === 401) throw new Error("clave");
+  if (!r.ok) throw new Error("red");
+  await guardarMarcas((await r.json()).marcas);
+  ultimaNube = Date.now();
 }
-async function traerMarcas(texto) {
-  const b64 = /#marcas=([\w-]+)/.exec(texto)?.[1];
-  if (!b64) throw new Error("Eso no es un enlace de marcas. Cópialo en el otro dispositivo, en «Quitadas».");
-  let m = {};
-  try {
-    const b = Uint8Array.from(atob(b64.replaceAll("-", "+").replaceAll("_", "/")), l => l.charCodeAt(0));
-    for (const [id, marca, t, nota] of JSON.parse(new TextDecoder().decode(await pasar(b, new DecompressionStream("deflate-raw")))))
-      if (/^[pa][0-9a-z]{1,9}$/.test(id)) m[FEEDS[id[0]] + parseInt(id.slice(1), 36)] = { marca: { d: "descartada", g: "guardada" }[marca] || "", nota: String(nota || "").slice(0, 4000), t: Math.min(Number(t) * 1000 || 0, Date.now()) };
-  } catch { throw new Error("El enlace ha llegado cortado. Vuelve a copiarlo entero."); }
-  await guardarMarcas(m);
+/* Envía una marca recién puesta o, sin argumento, todas las de este navegador, y recoge las de los demás */
+async function sincronizar(una) {
+  if (!claveNube()) return;
+  try { await llamarNube(claveNube(), una || await leerMarcas(), una); fallaNube = false; } catch { fallaNube = true; }
+  await alDia();
+  pintarLlevar();
+}
+async function alDia() {
+  if (aplicarMarcas(await leerMarcas()) && document.activeElement?.tagName !== "TEXTAREA") pintar();
+}
+async function usarClave(clave) {
+  await llamarNube(clave, await leerMarcas());
+  try { localStorage.setItem(CLAVE, clave); } catch { throw new Error("guardar"); }
+  fallaNube = false;
   const n = aplicarMarcas(await leerMarcas());
   pintar();
-  avisar(n ? `Hecho: ${plural(n, "marca traída", "marcas traídas")} a este navegador.` : "Este navegador ya tenía esas mismas marcas.");
+  return n;
+}
+function pintarLlevar() {
+  const activa = !!claveNube();
+  $("llevar").hidden = !ES_WEB || !["guardadas", "descartadas"].includes(ver.vista);
+  $("llevar-texto").textContent = !activa ? "Lo que quitas y guardas se queda en este navegador. Para verlo igual en el móvil y en el ordenador, sincronízalos."
+    : fallaNube ? "Ahora no se puede sincronizar. Lo que marques se guarda aquí y se enviará cuando vuelva la conexión."
+    : "Sincronizado: lo que quitas, guardas y anotas sale igual en todos los navegadores donde abras tu enlace. No lo compartas, quien lo tenga puede cambiarlo.";
+  $("llevar-activar").hidden = $("llevar-pegar").hidden = activa;
+  $("llevar-enviar").hidden = !activa;
 }
 async function api(ruta, cuerpo) {
   if (ES_WEB && ruta === "marca") {
-    await guardarMarcas({ [cuerpo.id]: { marca: cuerpo.marca || "", nota: cuerpo.nota || "", t: Date.now() } });
+    const una = { [cuerpo.id]: { marca: cuerpo.marca || "", nota: cuerpo.nota || "", t: Date.now() } };
+    const guardada = guardarMarcas(una);
+    sincronizar(una); // sin esperar: así sale aunque se cierre el panel al momento
+    await guardada;
     return {};
   }
   const r = await fetch("/api/" + ruta, cuerpo === undefined ? {} : {
@@ -599,10 +617,7 @@ function pintarPie(s) {
   $("csv").hidden = !s.length;
   $("mas").hidden = s.length <= ver.limite;
   $("vacio").hidden = s.length > 0;
-  const marcadas = ver.vista === "guardadas" || ver.vista === "descartadas";
-  $("llevar").hidden = !ES_WEB || !marcadas;
-  $("llevar-texto").textContent = `Lo que ${ver.vista === "guardadas" ? "guardas" : "quitas"} se queda en este navegador. Si abres el panel en otro, o desde otra aplicación, allí no estará.`;
-  $("llevar-copiar").hidden = !datos.licitaciones.some(x => x.marca);
+  pintarLlevar();
   if (!s.length) {
     const sinNada = !datos.licitaciones.length;
     $("vacio").replaceChildren(el("p", {}, sinNada
@@ -740,8 +755,8 @@ function detalle(x) {
   const par = (t, v) => v ? [el("dt", {}, t), el("dd", {}, v)] : [];
   let espera;
   const nota = el("textarea", { oninput: e => {
-    x.nota = e.target.value; clearTimeout(espera);
-    espera = setTimeout(() => api("marca", { id: x.id, marca: x.marca, nota: x.nota }).catch(err => avisar(err.message, true)), 500);
+    x.nota = e.target.value; clearTimeout(espera); escribiendo.add(x.id);
+    espera = setTimeout(() => api("marca", { id: x.id, marca: x.marca, nota: x.nota }).catch(err => avisar(err.message, true)).finally(() => escribiendo.delete(x.id)), 500);
   } });
   nota.value = x.nota || "";
   return el("div", { class: "detalle" },
@@ -894,32 +909,52 @@ if (ES_WEB) {
 }
 try { await cargar(); } catch (e) { avisar(e.message, true); }
 if (ES_WEB && datos) {
-  const traer = async texto => { try { await traerMarcas(texto); } catch (e) { avisar(e.message, true); } scrollTo(0, 0); };
+  const entrar = async texto => {
+    const clave = /#clave=([\w-]{43})(?![\w-])/.exec(texto)?.[1];
+    try {
+      if (!clave) throw new Error("enlace");
+      const n = await usarClave(clave);
+      avisar(`Hecho: este navegador ya está sincronizado.${n ? ` Se han traído ${plural(n, "marca", "marcas")}.` : ""}`);
+    } catch (e) {
+      avisar({ enlace: "Eso no es tu enlace, o ha llegado cortado. Cópialo entero desde «Quitadas» en el otro dispositivo.", clave: "Ese enlace ya no vale. Envíate uno nuevo desde «Quitadas» en el otro dispositivo.", guardar: "Este navegador no deja guardar datos, así que no se puede sincronizar." }[e.message] || "No se ha podido sincronizar. Comprueba la conexión y vuelve a abrir el enlace.", true);
+    }
+    scrollTo(0, 0);
+  };
   const delEnlace = async () => {
-    if (!location.hash.startsWith("#marcas=")) return;
+    if (!location.hash.startsWith("#clave=")) return;
     const h = location.hash;
     history.replaceState(null, "", location.pathname + location.search);
-    await traer(h);
+    await entrar(h);
   };
-  $("llevar-copiar").onclick = async () => {
+  $("llevar-activar").onclick = async () => {
+    const clave = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll("+", "-").replaceAll("/", "_").replace("=", "");
+    $("llevar-activar").disabled = true;
+    try { await usarClave(clave); avisar("Sincronización activada. Ahora pulsa «Enviar mi enlace» y ábrelo en tus otros dispositivos."); }
+    catch (e) { avisar(e.message === "clave" ? "Ya la activaste en otro navegador. Ábrelo allí, entra en «Quitadas», pulsa «Enviar mi enlace» y ábrelo aquí." : "No se ha podido activar. Comprueba la conexión y prueba otra vez.", true); }
+    $("llevar-activar").disabled = false;
+    scrollTo(0, 0);
+  };
+  $("llevar-enviar").onclick = async () => {
+    const url = `${location.origin}${location.pathname}#clave=${claveNube()}`;
     try {
-      const enlace = enlaceMarcas();
-      if (matchMedia("(pointer: coarse)").matches && navigator.share) await navigator.share({ url: await enlace });
-      else { await navigator.clipboard.write([new ClipboardItem({ "text/plain": enlace.then(t => new Blob([t], { type: "text/plain" })) })]); avisar("Enlace copiado. Mándatelo y ábrelo en el otro dispositivo: las marcas de los dos se juntan."); scrollTo(0, 0); }
+      if (matchMedia("(pointer: coarse)").matches && navigator.share) await navigator.share({ url });
+      else { await navigator.clipboard.writeText(url); avisar("Enlace copiado. Mándatelo y ábrelo en tus otros dispositivos."); scrollTo(0, 0); }
     } catch (e) { if (e.name !== "AbortError") avisar("No se ha podido copiar el enlace.", true); }
   };
   $("llevar-pegar").onclick = async () => {
     let texto = "";
-    try { texto = await navigator.clipboard.readText(); } catch { texto = prompt("Pega aquí el enlace que copiaste en el otro dispositivo") || ""; }
-    if (texto) await traer(texto);
+    try { texto = await navigator.clipboard.readText(); } catch { texto = prompt("Pega aquí tu enlace") || ""; }
+    if (texto) await entrar(texto);
   };
-  // Si el panel está abierto en dos pestañas, o vuelve de segundo plano, se pone al día con lo que hayas marcado en la otra
-  const alDia = async () => { if (aplicarMarcas(await leerMarcas())) pintar(); };
-  addEventListener("storage", e => { if (e.key === MARCAS) alDia(); });
-  addEventListener("pageshow", e => { if (e.persisted) alDia(); });
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) alDia(); });
+  // Dos pestañas abiertas, o una que vuelve de segundo plano: se pone al día con lo marcado en otro sitio
+  const volver = () => Date.now() - ultimaNube > 20000 && claveNube() ? sincronizar() : alDia();
+  addEventListener("storage", e => { if (e.key === MARCAS) alDia(); if (e.key === CLAVE) pintarLlevar(); });
+  addEventListener("pageshow", e => { if (e.persisted) volver(); });
+  addEventListener("online", () => sincronizar());
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) volver(); });
   addEventListener("hashchange", delEnlace);
   await delEnlace();
+  if (Date.now() - ultimaNube > 20000) sincronizar();
 }
 if (!ES_WEB) vigilar();
 </script>
