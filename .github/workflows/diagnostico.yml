@@ -1,0 +1,18 @@
+name: Diagnóstico
+on:
+  push:
+    branches: [diagnostico]
+permissions:
+  contents: read
+jobs:
+  mirar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with:
+          path: licitaciones.db
+          key: licitaciones-nada
+          restore-keys: licitaciones-
+      - run: python3 -u diag/mira.py
